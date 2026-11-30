@@ -4,6 +4,19 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.47.1
+
+A fix to the inbound middleware and one new setting. The only addition to the exported surface is the field `Configuration.DPoPChallengeDrainLimit`; callers need no change.
+
+### Fixed
+
+- **A large request body no longer loses the nonce challenge.** A request whose body was larger than the web server's allowance for unread body (256 KiB), sent with no nonce or a stale one, was answered with the challenge before the body was read; the answer was written and the server then closed the connection, so the caller could lose it and return a transport error instead of repeating the request with the nonce. The middleware now reads the rest of the body and discards it, up to a limit, before it answers a challenge, so the answer arrives on a connection that stays open and the caller's retry works as it does for a small body. A service gets this by taking the version. Only the challenge is affected: a request refused for any other reason (no token, a token or a proof that does not verify) is answered without reading its body.
+- **New setting `DPoPChallengeDrainLimit`** (`dpop_challenge_drain_limit`, `DPOP_CHALLENGE_DRAIN_LIMIT`), in bytes, default 64 MiB: the most of a body that is read for this. A body whose declared length is above it is not read, and a caller sending one can still lose the challenge as before. `0` turns the reading off; a negative value is refused. A service that takes uploads above 64 MiB raises it.
+
+### Changed
+
+- **A proof without a nonce is challenged only after its key is matched to the token.** Before, the middleware challenged first and compared the proof's key with the key the token is bound to afterwards, so a caller holding a token without its key was challenged. It is now refused (401, no `DPoP-Nonce`), as a proof with a wrong key already was when it carried a nonce. A caller that holds the token's key sees no difference.
+
 ## v0.47.0
 
 Additions only. A service that passes no products and no accounts sends the same document and asks for the same scopes as in v0.46.0, and every exported symbol it uses is unchanged.

@@ -741,6 +741,7 @@ service; everything else defaults safely.
 | `REDIS_URL` | — | Required when backend is redis. |
 | `DPOP_NONCE_ENABLED` | `true` | Require + issue `DPoP-Nonce`. |
 | `DPOP_NONCE_TTL` | `5m` | Issued nonce lifetime. |
+| `DPOP_CHALLENGE_DRAIN_LIMIT` | `64 MiB` (bytes) | Most of a request body read and discarded before a nonce challenge is answered, so the answer reaches the caller on a connection that stays open. Set it to the service's largest accepted body; `0` turns it off. |
 | `REQUIRE_DPOP` | `true` | Enforce DPoP on inbound. |
 
 A service that answers for more than one audience — an authority serving several
