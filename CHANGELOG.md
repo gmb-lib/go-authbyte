@@ -4,6 +4,11 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.47.2
+
+The same code as v0.47.1, tagged a second time while the public module proxy could not fetch new versions. Moving
+between the two changes nothing.
+
 ## v0.47.1
 
 A fix to the inbound middleware and one new setting. The only addition to the exported surface is the field `Configuration.DPoPChallengeDrainLimit`; callers need no change.
