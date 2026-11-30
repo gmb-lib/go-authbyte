@@ -59,6 +59,20 @@ type Configuration struct {
 	DPoPNonceEnabled bool `mapstructure:"dpop_nonce_enabled"`
 	// DPoPNonceTTL is the lifetime of an issued nonce.
 	DPoPNonceTTL time.Duration `mapstructure:"dpop_nonce_ttl" validate:"required,gt=0"`
+	// DPoPChallengeDrainLimit is how many bytes of a request body the middleware
+	// reads and discards before it answers a nonce challenge. The web server closes
+	// the connection when a large streamed body is left unread, so without the
+	// reading a caller sending a big body can lose the challenge and then cannot
+	// repeat the request with the nonce. Only a caller whose token verifies and whose
+	// proof is signed by the key the token is bound to is read; a request refused for
+	// any other reason is never read. A body whose declared length is above the limit
+	// is not read. Set it to at least the largest body the service accepts, and no
+	// more is needed: a larger body is refused by the service anyway. The read holds
+	// the connection until the body ends or the server's read timeout passes, and
+	// with no read timeout set there is no bound on that. 0 turns the reading off,
+	// and a caller sending a big body can then lose the challenge as before. A
+	// negative value is refused.
+	DPoPChallengeDrainLimit int64 `mapstructure:"dpop_challenge_drain_limit" validate:"gte=0"`
 	// RequireDPoP enforces DPoP on inbound (true everywhere internally).
 	RequireDPoP bool `mapstructure:"require_dpop"`
 }
@@ -72,6 +86,7 @@ func (c *Configuration) Bind(prefix string, v *viper.Viper) {
 	v.SetDefault(prefix+".dpop_replay_backend", ReplayBackendMemory)
 	v.SetDefault(prefix+".dpop_nonce_enabled", true)
 	v.SetDefault(prefix+".dpop_nonce_ttl", 5*time.Minute)
+	v.SetDefault(prefix+".dpop_challenge_drain_limit", int64(64<<20))
 	v.SetDefault(prefix+".require_dpop", true)
 
 	// Secrets are loaded from the remote secret store (Vault), never env files.
@@ -92,6 +107,7 @@ func (c *Configuration) Bind(prefix string, v *viper.Viper) {
 	_ = v.BindEnv(prefix+".redis_url", "REDIS_URL")
 	_ = v.BindEnv(prefix+".dpop_nonce_enabled", "DPOP_NONCE_ENABLED")
 	_ = v.BindEnv(prefix+".dpop_nonce_ttl", "DPOP_NONCE_TTL")
+	_ = v.BindEnv(prefix+".dpop_challenge_drain_limit", "DPOP_CHALLENGE_DRAIN_LIMIT")
 	_ = v.BindEnv(prefix+".require_dpop", "REQUIRE_DPOP")
 }
 

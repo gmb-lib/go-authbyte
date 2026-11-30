@@ -2,6 +2,8 @@ package authclient
 
 import (
 	"errors"
+	"io"
+	"math"
 	"strings"
 
 	"azugo.io/azugo"
@@ -81,6 +83,8 @@ func (c *Client) handle(ctx *azugo.Context) bool {
 	}
 
 	if res.needNonce {
+		c.discardRequestBody(ctx)
+
 		ctx.Error(errUnauthorized)
 		ctx.Header.Set(headerDPoPNonce, res.nonceToSend)
 		ctx.Header.Set(headerWWWAuth, `DPoP error="use_dpop_nonce"`)
@@ -91,6 +95,41 @@ func (c *Client) handle(ctx *azugo.Context) bool {
 	ctx.SetUser(res.user)
 
 	return true
+}
+
+// discardRequestBody reads the rest of the request body and throws it away, up
+// to the configured limit, before a nonce challenge is answered.
+//
+// The challenge is the one refusal a correct caller recovers from: it repeats
+// the request with the nonce. The web server, though, closes the connection when
+// a handler returns with a large part of a streamed body still unread, and the
+// caller then loses the answer along with the connection and cannot retry. Taking
+// the body off the wire first lets the answer reach the caller on a connection
+// that stays open.
+//
+// Nothing is read when reading is switched off, when the request has no body
+// (the server streams every body, so only a request without one is skipped) or
+// when its declared length is over the limit. A body of undeclared length is read
+// up to the limit. A read that fails does not change the answer: the caller still
+// gets the challenge. The connection may still end, since a timeout or a reset
+// ends it, and the body is then lost with it. The body is not kept or logged.
+// The check that only a caller who holds the token's key reaches this is made
+// before it, in validate.
+func (c *Client) discardRequestBody(ctx *azugo.Context) {
+	limit := c.cfg.DPoPChallengeDrainLimit
+	if limit <= 0 || !ctx.Request().IsBodyStream() {
+		return
+	}
+
+	// The framework's own limit on a request body is meant for what a handler
+	// keeps and is far below the limit set here, so it is raised for this read.
+	// The request is answered right after, so it reaches no handler.
+	ctx.SetMaxBodySize(int(min(limit, math.MaxInt32)))
+
+	// An over-long declared length is refused by the framework before any byte is
+	// read, and an undeclared one stops at the limit; both leave the body unread
+	// and the answer unchanged.
+	_, _ = ctx.Body.WriteTo(io.Discard)
 }
 
 // bearerToken strips a "DPoP" or "Bearer" auth scheme prefix, returning the

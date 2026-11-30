@@ -3,7 +3,6 @@ package authclient
 import (
 	"context"
 	"crypto/ecdsa"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -172,19 +171,17 @@ func (c *Client) validate(ctx *azugo.Context, tokenStr string) (*authResult, err
 
 	if bound {
 		res, derr := dpop.Verify(ctx.Header.Get("DPoP"), dpop.VerifyOptions{
-			Method:       string(ctx.Method()),
-			URL:          requestURL(ctx),
-			AccessToken:  tokenStr,
-			MaxAge:       c.cfg.DPoPProofMaxAge,
-			Leeway:       c.cfg.TokenClockSkewLeeway,
-			RequireNonce: c.cfg.DPoPNonceEnabled,
+			Method:      string(ctx.Method()),
+			URL:         requestURL(ctx),
+			AccessToken: tokenStr,
+			MaxAge:      c.cfg.DPoPProofMaxAge,
+			Leeway:      c.cfg.TokenClockSkewLeeway,
+			// The nonce is not asked of the proof here: a proof without one must be
+			// challenged only after its key has been matched to the token's, so a
+			// holder of a token without its key is refused and never challenged.
+			// The nonce check below covers a missing nonce as well as a stale one.
 		})
 		if derr != nil {
-			// A missing nonce is recoverable: challenge the caller.
-			if c.cfg.DPoPNonceEnabled && errors.Is(derr, dpop.ErrMissingNonce) {
-				return c.challenge(), nil
-			}
-
 			return nil, refuse(errInvalidDPoP, "DPoP proof did not verify", derr)
 		}
 
@@ -193,7 +190,8 @@ func (c *Client) validate(ctx *azugo.Context, tokenStr string) (*authResult, err
 			return nil, refuse(errInvalidDPoP, "DPoP proof key is not the key the token is bound to", nil)
 		}
 
-		// Validate the server nonce; a bad/stale nonce earns a fresh challenge.
+		// Validate the server nonce; a missing, bad or stale nonce earns a fresh
+		// challenge (an empty nonce never verifies).
 		if c.cfg.DPoPNonceEnabled {
 			if err := c.nonce.Verify(res.Nonce, c.cfg.TokenClockSkewLeeway); err != nil {
 				return c.challenge(), nil
