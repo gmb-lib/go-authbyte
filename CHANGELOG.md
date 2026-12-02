@@ -4,6 +4,22 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.48.0
+
+A fix to the inbound middleware that changes what the proof check compares, and a change to what the outbound helpers sign. No exported symbol changes, but read "Before you use it" before you bump.
+
+### Fixed
+
+- **A path holding an encoded slash, a percent sign, a bracket or a comma is no longer refused.** The inbound check compared the proof's `htu` with an address built from the framework's decoded path, while the router matches the path as it arrived, so a request whose path part held `%2F`, `%25`, `%28`/`%29`, `;`, `,`, `?`, `#`, `!`, `'`, `*`, `[` or `]` written as an escape was refused with a `401` although the proof was right. The check now compares the path as it arrived, never decoded and never written again; the only normalisation is that the hex digits of an escape are compared without regard to case (`%2f` is `%2F`). An escape is still not the character it stands for (`%41` is not `A`), and a percent sign not followed by two hex digits is refused. A service gets this by taking the version.
+- **A path with a dot part is refused on purpose.** A path in which a piece, after its escapes are decoded once, is exactly `.` or `..` (`/x/..`, `/x/%2e%2e`, `/x/a%2F..%2Fy`) is refused with a `401` and `WWW-Authenticate: DPoP error="invalid_dpop_proof"` before its proof is looked at, for every token, bound or not. Before, a dot part was refused for a caller who signed the path as sent and accepted for one who signed the resolved path (the example under "Before you use it"), and the router handed `..` to a route as a value; now it is refused for both. A path with an escape that cannot be decoded (`%zz`, a lone `%`) is refused the same way, for every token.
+- **The outbound helpers sign what they send.** `GetJSON`, `PostJSON`, `GetJSONOnBehalf` and `PostJSONOnBehalf` sent through the framework's HTTP client, which writes the path decoded and escaped again in its own way (a parenthesis or bracket as an escape, an encoded slash as a slash), while the proof was signed for the path as the caller wrote it. They now sign the path as the client writes it, so a service on this version accepts their calls. A call whose path the HTTP client would change in structure (an encoded slash, a dot segment, repeated slashes, an escape that cannot be decoded), or in which it would write an escape as the plain character (`%2D` for `-`, `%41` for `A`, `%2C` for `,`, `%3B` for `;` and the like, which the service would route differently), or whose address has no scheme and host, is refused by the library with an error and is not sent, before a token is asked for: the client would send it to a route the caller did not address.
+
+### Before you use it
+
+- A caller of `dpop.Verify` that builds `VerifyOptions.URL` from a decoded path must pass the path as it arrived on the request line, never decoded. The same holds for a service that builds the address itself: use the path before any decoding.
+- A proof signed for the decoded form of a path is now refused. Examples: signed `/a/b` and sent `/a%2Fb`; signed `/a` and sent `/a%3Fx`; signed `/x/` and sent `/x/y/..`. A caller that signs the address it sends is not affected; one that signed a tidied form of it is.
+- A path with a dot part or an undecodable escape is refused for a token that is not bound to a key too, where it was let through before.
+
 ## v0.47.2
 
 The same code as v0.47.1, tagged a second time while the public module proxy could not fetch new versions. Moving

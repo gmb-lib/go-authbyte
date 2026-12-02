@@ -70,8 +70,19 @@ type bodyServer struct {
 	// its end.
 	started atomic.Int32
 
+	// arrived counts every request the application received, except calls to the
+	// relay route, whether or not a route answered it.
+	arrived atomic.Int32
+
 	mu   sync.Mutex
 	read []bodyCall
+	// items is the route parameter each run of the items handler received, as it
+	// arrived.
+	items []string
+	// queries is the query string each of those runs received.
+	queries []string
+	// relayToken is the token the relay route presents.
+	relayToken string
 }
 
 // newBodyServer starts the server. mutate, when given, changes the inbound
@@ -108,15 +119,37 @@ func newBodyServer(t *testing.T, mutate func(*Configuration)) *bodyServer {
 	t.Setenv("SERVER_URLS", s.baseURL)
 
 	app := azugo.NewTestApp()
+
+	// Count every request that reaches the application, other than the relay's
+	// own, whether or not a route answers it.
+	app.Use(func(next azugo.RequestHandler) azugo.RequestHandler {
+		return func(ctx *azugo.Context) {
+			if ctx.Path() != "/relay" {
+				s.arrived.Add(1)
+			}
+
+			next(ctx)
+		}
+	})
+
 	api := app.Group("/api")
 	api.Use(inbound.Authenticate())
 	api.Post("/upload", s.handle)
 	api.Get("/ping", s.handle)
+	api.Get("/items/{id}", s.item)
+	api.Get("/items/{id}/{more}", s.item)
+	api.Get("/wild/{path:*}", s.wild)
 
 	// The same handler behind the middleware that lets anonymous callers through.
 	optional := app.Group("/optional")
 	optional.Use(inbound.TryAuthenticate())
 	optional.Post("/upload", s.handle)
+	optional.Get("/items/{id}", s.item)
+
+	// The root, behind the middleware, and a route that makes an outbound call
+	// with the library's own client to the address it is given.
+	app.Get("/", inbound.Authenticate()(s.item))
+	app.Get("/relay", s.relay)
 
 	go func() {
 		_ = app.App.Start()
@@ -154,6 +187,86 @@ func (s *bodyServer) handle(ctx *azugo.Context) {
 	s.mu.Unlock()
 
 	ctx.Text("ok")
+}
+
+// item notes the path parameters it was given, joined by a slash, and counts as
+// a run of the handler.
+func (s *bodyServer) item(ctx *azugo.Context) {
+	s.started.Add(1)
+
+	got := ctx.Params.String("id")
+	if ctx.Params.Has("more") {
+		got += "/" + ctx.Params.String("more")
+	}
+
+	s.mu.Lock()
+	s.items = append(s.items, got)
+	s.queries = append(s.queries, string(ctx.Request().URI().QueryString()))
+	s.mu.Unlock()
+
+	ctx.Text("ok")
+}
+
+// wild notes the rest of the path a catch-all route matched, and counts as a run
+// of the handler.
+func (s *bodyServer) wild(ctx *azugo.Context) {
+	s.started.Add(1)
+
+	s.mu.Lock()
+	s.items = append(s.items, ctx.Params.String("path"))
+	s.queries = append(s.queries, "")
+	s.mu.Unlock()
+
+	ctx.Text("ok")
+}
+
+func (s *bodyServer) lastQuery() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(s.queries) == 0 {
+		return ""
+	}
+
+	return s.queries[len(s.queries)-1]
+}
+
+// relay makes a GET to the address in the query parameter "u" with the library's
+// outbound client, presenting the relay token, and answers 200 when that call
+// succeeded and 502 when it did not.
+func (s *bodyServer) relay(ctx *azugo.Context) {
+	target, err := ctx.Query.String("u")
+	if err != nil {
+		ctx.Error(err)
+
+		return
+	}
+
+	s.mu.Lock()
+	token := s.relayToken
+	s.mu.Unlock()
+
+	if _, err := s.caller.doWithDPoP(ctx, bodyTestAudience, token, http.MethodGet, target, nil); err != nil {
+		ctx.StatusCode(http.StatusBadGateway)
+		ctx.Text(err.Error())
+
+		return
+	}
+
+	ctx.Text("ok")
+}
+
+func (s *bodyServer) setRelayToken(token string) {
+	s.mu.Lock()
+	s.relayToken = token
+	s.mu.Unlock()
+}
+
+func (s *bodyServer) itemCalls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]string(nil), s.items...)
 }
 
 func (s *bodyServer) readCalls() []bodyCall {

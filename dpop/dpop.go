@@ -133,7 +133,12 @@ type Result struct {
 
 // VerifyOptions configures proof verification.
 type VerifyOptions struct {
-	// Method and URL of the actual request the proof accompanies.
+	// Method and URL of the actual request the proof accompanies. The URL is the
+	// address with its path exactly as it arrived on the request line, never
+	// decoded: it is compared with the proof's htu as written, apart from the
+	// case of the hex digits of escapes. A path decoded by a web framework
+	// (an encoded slash turned into a slash, dot segments resolved) will not match
+	// what a caller signed.
 	Method string
 	URL    string
 	// AccessToken, when non-empty, requires the proof's `ath` to match it.
@@ -193,11 +198,12 @@ func Verify(proof string, opt VerifyOptions) (*Result, error) {
 		return nil, ErrMethod
 	}
 
-	wantHTU, err := normalizeHTU(opt.URL)
+	wantHTU, err := comparableHTU(opt.URL)
 	if err != nil {
 		return nil, err
 	}
-	if claims.HTU != wantHTU {
+	gotHTU, ok := upperEscapes(claims.HTU)
+	if !ok || gotHTU != wantHTU {
 		return nil, ErrURL
 	}
 
@@ -284,6 +290,77 @@ func normalizeHTU(raw string) (string, error) {
 	u.Fragment = ""
 
 	return u.String(), nil
+}
+
+// comparableHTU returns the address of a request in the form its proof's htu is
+// compared in: query and fragment dropped, the path exactly as it was written
+// (never decoded, never escaped again), and the two hex digits of every percent
+// escape in upper case, so that %2f and %2F are the same escape
+// [RFC 3986 §6.2.2.1]. An escape of a character is not the character: the
+// router tells them apart, so the comparison does too. An address with a percent
+// sign not followed by two hex digits is malformed.
+func comparableHTU(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrMalformed, err)
+	}
+
+	// RawPath holds the path as written whenever that differs from the plain
+	// encoding of the decoded path; otherwise the two are the same string.
+	path := u.RawPath
+	if path == "" {
+		path = u.EscapedPath()
+	}
+
+	forceQuery := u.ForceQuery
+
+	u.Path, u.RawPath = "", ""
+	u.RawQuery, u.ForceQuery = "", false
+	u.Fragment, u.RawFragment = "", ""
+
+	addr := u.String() + path
+	if forceQuery {
+		addr += "?"
+	}
+
+	norm, ok := upperEscapes(addr)
+	if !ok {
+		return "", fmt.Errorf("%w: a percent sign is not followed by two hex digits", ErrMalformed)
+	}
+
+	return norm, nil
+}
+
+// upperEscapes writes the hex digits of every percent escape in s in upper case.
+// It reports false when a percent sign is not followed by two hex digits.
+func upperEscapes(s string) (string, bool) {
+	var b strings.Builder
+
+	b.Grow(len(s))
+
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '%' {
+			b.WriteByte(c)
+
+			continue
+		}
+
+		if i+2 >= len(s) || !isHexDigit(s[i+1]) || !isHexDigit(s[i+2]) {
+			return "", false
+		}
+
+		b.WriteByte('%')
+		b.WriteString(strings.ToUpper(s[i+1 : i+3]))
+
+		i += 2
+	}
+
+	return b.String(), true
+}
+
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
 func randomID() (string, error) {

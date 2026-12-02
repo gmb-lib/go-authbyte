@@ -95,6 +95,89 @@ func TestVerifyURLIgnoresQuery(t *testing.T) {
 	}
 }
 
+// proofFor makes a proof for requestURL with a fresh key.
+func proofFor(t *testing.T, requestURL string) string {
+	t.Helper()
+
+	key, err := GenerateKey()
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+
+	proof, err := GenerateProof(key, testMethod, requestURL, "", "")
+	if err != nil {
+		t.Fatalf("GenerateProof: %v", err)
+	}
+
+	return proof
+}
+
+func TestVerifyEscapeHexDigitsIgnoreCase(t *testing.T) {
+	for _, tc := range []struct{ name, signed, sent string }{
+		{"slash, signed lower", "https://h/a%2fb", "https://h/a%2Fb"},
+		{"slash, signed upper", "https://h/a%2Fb", "https://h/a%2fb"},
+		{"letter, signed lower", "https://h/%c4%93", "https://h/%C4%93"},
+		{"letter, signed upper", "https://h/%C4%93", "https://h/%c4%93"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opt := baseOpts()
+			opt.URL = tc.sent
+
+			if _, err := Verify(proofFor(t, tc.signed), opt); err != nil {
+				t.Fatalf("the same escape in another case should verify: %v", err)
+			}
+		})
+	}
+}
+
+func TestVerifyEscapeIsNotTheCharacter(t *testing.T) {
+	for _, tc := range []struct{ name, signed, sent string }{
+		{"letter signed, escape sent", "https://h/A", "https://h/%41"},
+		{"escape signed, letter sent", "https://h/%41", "https://h/A"},
+		{"bracket signed, escape sent", "https://h/H6(200)", "https://h/H6%28200%29"},
+		{"escape signed, bracket sent", "https://h/H6%28200%29", "https://h/H6(200)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opt := baseOpts()
+			opt.URL = tc.sent
+
+			if _, err := Verify(proofFor(t, tc.signed), opt); !errors.Is(err, ErrURL) {
+				t.Fatalf("expected ErrURL, got %v", err)
+			}
+		})
+	}
+}
+
+func TestVerifyAnEncodedSlashIsNotASlash(t *testing.T) {
+	proof := proofFor(t, "https://h/a%2Fb")
+
+	opt := baseOpts()
+	opt.URL = "https://h/a%2Fb"
+
+	if _, err := Verify(proof, opt); err != nil {
+		t.Fatalf("a proof made for an encoded slash should verify against it: %v", err)
+	}
+
+	opt.URL = "https://h/a/b"
+
+	if _, err := Verify(proof, opt); !errors.Is(err, ErrURL) {
+		t.Fatalf("expected ErrURL against a plain slash, got %v", err)
+	}
+}
+
+func TestVerifyMalformedEscapeInTheRequestAddress(t *testing.T) {
+	proof := proofFor(t, "https://h/a")
+
+	for _, sent := range []string{"https://h/a%zz", "https://h/a%2", "https://h/a%"} {
+		opt := baseOpts()
+		opt.URL = sent
+
+		if _, err := Verify(proof, opt); !errors.Is(err, ErrMalformed) {
+			t.Fatalf("%s: expected ErrMalformed, got %v", sent, err)
+		}
+	}
+}
+
 func TestVerifyATHMismatch(t *testing.T) {
 	proof, _ := mustProof(t, "real-token", "")
 

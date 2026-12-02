@@ -5,11 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gmb-lib/go-authbyte/dpop"
@@ -17,6 +21,7 @@ import (
 
 	"azugo.io/azugo"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/valyala/fasthttp"
 )
 
 // RFC 8693 token exchange: the grant + the access-token type URI used for the
@@ -279,6 +284,10 @@ func (c *Client) postTokenForm(ctx context.Context, form url.Values) (string, ti
 // behalf of this service, unmarshalling a JSON response into v. The DPoP-Nonce
 // challenge from the target resource is handled transparently.
 func (c *Client) GetJSON(ctx *azugo.Context, audience, scope, fullURL string, v any) error {
+	if err := checkPathKept(fullURL); err != nil {
+		return err
+	}
+
 	token, err := c.AcquireServiceToken(ctx, audience, scope)
 	if err != nil {
 		return err
@@ -299,6 +308,10 @@ func (c *Client) GetJSON(ctx *azugo.Context, audience, scope, fullURL string, v 
 // PostJSON performs a DPoP-bound, service-token-authenticated POST of a JSON
 // body to fullURL, unmarshalling a JSON response into out (may be nil).
 func (c *Client) PostJSON(ctx *azugo.Context, audience, scope, fullURL string, in, out any) error {
+	if err := checkPathKept(fullURL); err != nil {
+		return err
+	}
+
 	reqBody, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -325,6 +338,10 @@ func (c *Client) PostJSON(ctx *azugo.Context, audience, scope, fullURL string, i
 // using a delegated token obtained by exchanging subjectToken (RFC 8693). The
 // callee owner-filters on the user subject exactly as for a direct user call.
 func (c *Client) GetJSONOnBehalf(ctx *azugo.Context, audience, scope, subjectSub, subjectToken, fullURL string, v any) error {
+	if err := checkPathKept(fullURL); err != nil {
+		return err
+	}
+
 	tok, err := c.AcquireDelegatedToken(ctx, audience, scope, subjectSub, subjectToken)
 	if err != nil {
 		return err
@@ -345,6 +362,10 @@ func (c *Client) GetJSONOnBehalf(ctx *azugo.Context, audience, scope, subjectSub
 // PostJSONOnBehalf is PostJSON acting on behalf of the end user (subjectSub),
 // using a delegated token obtained by exchanging subjectToken (RFC 8693).
 func (c *Client) PostJSONOnBehalf(ctx *azugo.Context, audience, scope, subjectSub, subjectToken, fullURL string, in, out any) error {
+	if err := checkPathKept(fullURL); err != nil {
+		return err
+	}
+
 	reqBody, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -372,17 +393,25 @@ func (c *Client) PostJSONOnBehalf(ctx *azugo.Context, audience, scope, subjectSu
 // retries once on a resource DPoP-Nonce challenge. nonceKey scopes the cached
 // resource nonce (the target audience).
 func (c *Client) doWithDPoP(ctx *azugo.Context, nonceKey, token, method, fullURL string, body []byte) ([]byte, error) {
+	if err := checkPathKept(fullURL); err != nil {
+		return nil, err
+	}
+
 	hc := ctx.HTTPClient()
 	method = strings.ToUpper(method)
 
 	for attempt := 0; attempt < 2; attempt++ {
-		proof, err := dpop.GenerateProof(c.dpopKey, method, fullURL, token, c.resourceNonce(nonceKey))
-		if err != nil {
+		req := hc.NewRequest()
+		if err := req.SetRequestURL(fullURL); err != nil {
+			hc.ReleaseRequest(req)
+
 			return nil, err
 		}
 
-		req := hc.NewRequest()
-		if err := req.SetRequestURL(fullURL); err != nil {
+		// The proof is signed for the address the request line will carry, which
+		// is not always the one that was asked for: see wireAddress.
+		proof, err := dpop.GenerateProof(c.dpopKey, method, wireAddress(req.URI()), token, c.resourceNonce(nonceKey))
+		if err != nil {
 			hc.ReleaseRequest(req)
 
 			return nil, err
@@ -429,6 +458,163 @@ func (c *Client) doWithDPoP(ctx *azugo.Context, nonceKey, token, method, fullURL
 	}
 
 	return nil, fmt.Errorf("auth-client: %s %s failed after nonce retry", method, fullURL)
+}
+
+// errPathChanged is returned, before anything is sent, for an address whose path
+// the HTTP client would change in structure.
+var errPathChanged = errors.New("auth-client: the HTTP client would change the path of this address " +
+	"(an encoded slash, a dot segment or repeated slashes), so the call is not made")
+
+// errAddressNotAbsolute is returned, before anything is sent, for an address
+// that does not name a scheme and a host.
+var errAddressNotAbsolute = errors.New("auth-client: the address has no scheme and host, so the call is not made")
+
+// checkPathKept returns errPathChanged when the framework's HTTP client would
+// write a path that is not the one fullURL names, and nil when the only
+// differences are in how characters are escaped. It reads the address the way
+// the client does (the URI is parsed from the same string, and the request line
+// is built from its path).
+//
+// The client decodes the path, merges repeated slashes, resolves dot segments and
+// writes it again. Signing what it writes is right for a difference of spelling
+// (a parenthesis as %28), and wrong for a difference of structure: an encoded
+// slash would become a separator, and ".." or "." would be resolved, so the call
+// would reach a route the caller never addressed, with a proof that names it.
+// Such a call is refused here, before a token or a nonce is spent.
+//
+// The client also writes some escapes back as the plain character they stand
+// for: the letters, digits and the unreserved signs (%41, %2D, %2E, %5F, %7E),
+// and $ & + , : ; = @ (%24 %26 %2B %2C %3A %3B %3D %40). The service routes on the
+// path as it arrives, so "project%2Dcounts" would reach the route of
+// "project-counts" and not the one that takes a value. An address holding such an
+// escape is refused too (escapesWrittenPlain). What stays allowed is the reverse:
+// a character the caller wrote raw that the client escapes, like ( sent as %28.
+// A caller that needs such a value in a path uses the helpers that send over
+// net/http (DoService and the like), which send the path as written.
+//
+// An address with no scheme and host is refused as well: the client would join
+// it to a base URL, resolving dots and escaping a question mark, after this check.
+func checkPathKept(fullURL string) error {
+	if !strings.Contains(fullURL, "://") {
+		return errAddressNotAbsolute
+	}
+
+	var u fasthttp.URI
+
+	if err := u.Parse(nil, []byte(fullURL)); err != nil {
+		return err
+	}
+
+	asked := string(u.PathOriginal())
+	wire, _, _ := strings.Cut(string(u.RequestURI()), "?")
+
+	if !samePieces(asked, wire) || escapesWrittenPlain(asked) {
+		return errPathChanged
+	}
+
+	return nil
+}
+
+// writtenPlain says, for each byte, whether the framework's HTTP client writes it
+// in a path as itself. It is measured on the client's own URI code, not copied
+// from a table, so it follows the version in use.
+var writtenPlain = sync.OnceValue(func() [256]bool {
+	var table [256]bool
+
+	for c := range 256 {
+		if c == '%' {
+			continue
+		}
+
+		probe := "/a" + string([]byte{byte(c)}) + "a"
+
+		var u fasthttp.URI
+
+		u.SetPath(probe)
+
+		table[c] = string(u.RequestURI()) == probe
+	}
+
+	return table
+})
+
+// escapesWrittenPlain reports whether a path holds an escape of a byte that the
+// client writes as itself.
+func escapesWrittenPlain(path string) bool {
+	plain := writtenPlain()
+
+	for i := 0; i+2 < len(path); i++ {
+		if path[i] != '%' {
+			continue
+		}
+
+		v, err := strconv.ParseUint(path[i+1:i+3], 16, 8)
+		if err != nil {
+			continue
+		}
+
+		if plain[v] {
+			return true
+		}
+
+		i += 2
+	}
+
+	return false
+}
+
+// samePieces reports whether two paths, split on "/" as written and each piece
+// decoded once, are the same list of pieces. A piece that cannot be decoded
+// makes them differ. An empty path is the root.
+func samePieces(asked, wire string) bool {
+	a, ok := decodedPieces(asked)
+	if !ok {
+		return false
+	}
+
+	w, ok := decodedPieces(wire)
+	if !ok {
+		return false
+	}
+
+	return slices.Equal(a, w)
+}
+
+func decodedPieces(path string) ([]string, bool) {
+	if path == "" {
+		path = "/"
+	}
+
+	pieces := strings.Split(path, "/")
+
+	for i, piece := range pieces {
+		decoded, err := url.PathUnescape(piece)
+		if err != nil {
+			return nil, false
+		}
+
+		pieces[i] = decoded
+	}
+
+	return pieces, true
+}
+
+// wireAddress returns the address a request to u is written with, without its
+// query: the scheme, the host and the path in the form the framework's HTTP
+// client puts on the request line. That client reads the path, decodes it,
+// merges repeated slashes, resolves dot segments and writes it again, escaping
+// more characters than a Go URL does (the brackets and parentheses, among
+// others) and leaving an encoded slash as a slash; it is not set to send the
+// path as given, and the client it belongs to is not this library's to change.
+// A service compares the proof with the path as it arrived, so the proof is
+// signed for this form and not for the one the caller wrote. The signed form
+// assumes the client's default normalising and no hook that changes the request
+// after it is signed; a client that differs sends another path than the one
+// signed, and the service refuses the call (it fails closed).
+func wireAddress(u *fasthttp.URI) string {
+	path, _, _ := strings.Cut(string(u.RequestURI()), "?")
+
+	return string(u.Scheme()) + "://" + string(u.Host()) + path
 }
 
 func (c *Client) resourceNonce(audience string) string {
