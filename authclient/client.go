@@ -164,6 +164,12 @@ func (c *Client) validate(ctx *azugo.Context, tokenStr string) (*authResult, err
 		return nil, err
 	}
 
+	// A path with a dot part or an undecodable escape is refused for every token,
+	// bound or not, before any proof is looked at.
+	if err := refuseDotPart(requestPath(ctx)); err != nil {
+		return nil, err
+	}
+
 	bound := cl.Thumbprint() != ""
 	if !bound && c.cfg.RequireDPoP {
 		return nil, refuse(errInvalidDPoP, "token is not sender-constrained and this service requires DPoP", nil)
@@ -266,6 +272,7 @@ func (c *Client) parseToken(ctx context.Context, tokenStr string) (*claims.Claim
 // honouring gateway-set X-Forwarded-Proto / X-Forwarded-Host so the htu matches
 // the public URL the caller signed its proof for when TLS terminates at the
 // edge rather than the pod. The gateway must strip these from client traffic.
+// The path is the one that arrived, undecoded: see requestPath.
 func requestURL(ctx *azugo.Context) string {
 	scheme := "http"
 	if ctx.IsTLS() {
@@ -280,7 +287,7 @@ func requestURL(ctx *azugo.Context) string {
 		host = h
 	}
 
-	return scheme + "://" + host + ctx.Path()
+	return scheme + "://" + host + requestPath(ctx)
 }
 
 // firstForwardedValue returns the first, trimmed value of a possibly

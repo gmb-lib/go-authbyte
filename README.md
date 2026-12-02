@@ -13,7 +13,9 @@ home** (JWKS and service tokens are cached); the third runs only at login:
 1. **Inbound** — Azugo middleware that validates the access/service token
    (signature via cached JWKS, `iss`, `aud`, `exp`/`nbf`), verifies the
    **DPoP proof** (signature, `cnf.jkt` match, `htm`/`htu`, `ath`, jti replay,
-   server nonce), and populates `ctx.User()`.
+   server nonce), and populates `ctx.User()`. The proof's `htu` is compared with the request's
+   path as it arrived, never decoded, with the hex digits of escapes compared without regard to case;
+   a path with a dot part or an undecodable escape is refused.
 2. **Outbound** — acquires this service's own DPoP-bound **service token** via
    client-credentials (cached per audience, early-refreshed) and attaches it
    plus a fresh DPoP proof to service-to-service calls, handling the
@@ -69,6 +71,21 @@ itself is told: each refusal logs `refused a request at the auth gate` at `warn`
 the underlying error, so an expired service token, a wrong audience and a replayed proof are
 distinguishable in your own logs. A missing or stale DPoP nonce is not a refusal — it is answered
 `401` with a fresh `DPoP-Nonce`, which the outbound client below retries transparently.
+
+**The address the proof is compared with.** The scheme and host are the request's own (or the first value of
+`X-Forwarded-Proto` and `X-Forwarded-Host` a gateway sets), followed by the path exactly as it arrived on the
+request line, before any decoding: the string the router matches its routes on and the one a caller signs. It is
+never decoded and never written again, so a part holding `%2F`, `%25`, `%28` or a comma is compared as the caller
+wrote it. The one normalisation is that the two hex digits of an escape are compared without regard to case
+(`%2f` is `%2F`); an escape is not the character it stands for (`%41` is not `A`), and a percent sign not followed
+by two hex digits makes the address malformed. The query and the fragment are ignored. A path with a dot part is
+refused on its own, before the proof is looked at, for every token: split on `/` after its escapes are decoded
+once, a piece that is exactly `.` or `..` is one; a path with an escape that cannot be decoded is refused the same
+way. The caller gets the same `401` as for a proof that does not verify, and the service logs its own reason. A
+service that calls `dpop.Verify` itself passes the path as it arrived, never decoded. The outbound helpers sign
+the path in the form the framework's HTTP client writes it, which is what the service receives; an address whose
+path that client would change in structure (an encoded slash, a dot segment, repeated slashes) is not sent, and
+the call returns an error.
 
 **Who brought the request.** On a token minted on behalf of a person, the subject is the person and the
 `act` claim names the service acting for them, nesting any service before it. The inbound gate copies that
