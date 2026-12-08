@@ -156,6 +156,45 @@ the upstream work alone can take tens of seconds — use the per-call variants
 still runs under the default (it must be fast), and only the resource call runs
 under the caller's ceiling.
 
+**A buffered call holds at most 16 MiB of an answer** (`BufferedBodyLimit`). A
+longer answer is `*ResponseTooLargeError`, and a body that cannot be read to the
+end its answer declares is an error: a buffered call never returns a shortened
+body as if it were whole. (An answer that declares no length ends where the
+connection ends, so a cut there cannot be seen; Go and fasthttp services always
+declare one.) **File bytes go through the streamed calls**, `DoServiceStream`,
+`DoServiceForTenantStream` and `DoServiceOnBehalfStream`: the same token, proof,
+correlation id and nonce retry as their buffered twins, with the answer's body
+handed to the caller unread. A streamed call has no client-level timeout, so its
+context must carry a deadline (one without is refused with `ErrNoDeadline`), and
+the caller closes the body. A refusal comes back the same way; read its small
+JSON with `ReadAtMost`. No service call, streamed call or token request follows
+a redirect: a `3xx` is handed back as the answer. (The key-set fetch, which
+carries no token, is not one of them.)
+
+```go
+ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+defer cancel()
+
+res, err := ac.DoServiceForTenantStream(ctx, "svc:document", "documents:read", tenant,
+    http.MethodGet, "http://document:8080/api/v1/documents/"+ref+"/content", nil, nil)
+if err != nil {
+    return err
+}
+if res.StatusCode != http.StatusOK {
+    problem, err := authclient.ReadAtMost(res, 64<<10) // closes the body
+    return relayRefusal(res.StatusCode, problem, err)
+}
+defer res.Body.Close()
+// copy res.Body onward here, checking the length and digest the record names
+```
+
+The context and the body must both live until the copy ends. The example copies
+inside the function, so its `defer`s are right. **A writer that reads the body
+after the handler has returned**, as fasthttp's `SetBodyStream` does, would read
+a closed body under a cancelled context: hand it `res.BodyWithCancel(cancel)`
+instead, which cancels the context when the writer closes the body, and defer
+neither `cancel` nor `Close`.
+
 **When the auth service refuses**, the answer is readable rather than only
 loggable. A refusal and an unreachable service are different events — one is a
 decision about your request, the other a failure to make it — and a caller that

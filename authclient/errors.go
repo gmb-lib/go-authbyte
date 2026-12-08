@@ -62,6 +62,30 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("auth-client: the %s call responded %d", e.Hop, e.Status)
 }
 
+// ResponseTooLargeError is an answer whose body was longer than the reader was
+// allowed to hold: the buffered calls' BufferedBodyLimit, or the limit a caller
+// gave ReadAtMost. The answer was not whole in the caller's hands, so it is
+// refused rather than handed over shortened. A caller finds it with errors.As:
+//
+//	var tooLarge *authclient.ResponseTooLargeError
+//	if errors.As(err, &tooLarge) {
+//	    // the answer did not fit: file bytes belong on DoServiceStream
+//	}
+//
+// It carries no part of the body.
+type ResponseTooLargeError struct {
+	// Method and URL are the call that answered.
+	Method string
+	URL    string
+	// Limit is the most bytes the reader was allowed to hold.
+	Limit int64
+}
+
+// Error states the fact and the limit.
+func (e *ResponseTooLargeError) Error() string {
+	return fmt.Sprintf("auth-client: %s %s: the answer is longer than %d bytes", e.Method, e.URL, e.Limit)
+}
+
 // dpopError is a 401 that additionally signals a DPoP-specific WWW-Authenticate
 // error code to the client.
 type dpopError struct {
