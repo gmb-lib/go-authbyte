@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -133,64 +134,136 @@ func (c *Client) doBackground(ctx context.Context, nonceKey, token, method, full
 	return c.doBackgroundWith(ctx, c.httpc, nonceKey, token, method, fullURL, reqHeader, body)
 }
 
+// BufferedBodyLimit is the most of an answer's body the buffered calls (DoService
+// and its forms, DoWithToken) hold in memory: 16 MiB. An answer longer than this
+// is refused with *ResponseTooLargeError, never cut short. File bytes go through
+// the streamed calls (DoServiceStream and its forms), which hold none of the body.
+const BufferedBodyLimit int64 = 1 << 24
+
+// challengeDrainLimit is the most of a nonce challenge's body that is read and
+// thrown away before the request is repeated, so the connection can be reused.
+const challengeDrainLimit int64 = 1 << 20
+
 // doBackgroundWith is doBackground on an explicit http client, so a per-call
 // timeout variant can run on the timeout-free client under its own context
 // deadline while everything else keeps the default client-level ceiling.
+//
+// The whole body is read, up to BufferedBodyLimit. An answer longer than that is
+// *ResponseTooLargeError, and a body that cannot be read to the end its answer
+// declares (the connection lost, the deadline passed) is an error: a caller never
+// gets a shortened body as if it were the whole answer. An answer that declares
+// no length ends where the connection ends, so a cut there cannot be seen; every
+// Go and fasthttp service declares one.
 func (c *Client) doBackgroundWith(ctx context.Context, httpc *http.Client, nonceKey, token, method, fullURL string, reqHeader http.Header, body []byte) (*BackgroundResponse, error) {
 	method = strings.ToUpper(method)
 
+	resp, err := c.send(ctx, httpc, nonceKey, token, method, fullURL, reqHeader, body)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBody, err := readCapped(resp.Body, BufferedBodyLimit, method, fullURL)
+	if err != nil {
+		return nil, err
+	}
+
+	return &BackgroundResponse{
+		StatusCode: resp.StatusCode,
+		Header:     resp.Header.Clone(),
+		Body:       respBody,
+	}, nil
+}
+
+// send issues the request with the given token through httpc, attaching a fresh
+// DPoP proof and the correlation id, and retries once on a resource DPoP-Nonce
+// challenge. It answers the response with its body unread: the caller reads and
+// closes it. method is already upper-case.
+func (c *Client) send(ctx context.Context, httpc *http.Client, nonceKey, token, method, fullURL string, reqHeader http.Header, body []byte) (*http.Response, error) {
 	for attempt := 0; attempt < 2; attempt++ {
-		proof, err := dpop.GenerateProof(c.dpopKey, method, fullURL, token, c.resourceNonce(nonceKey))
+		req, err := c.newSignedRequest(ctx, nonceKey, token, method, fullURL, reqHeader, body)
 		if err != nil {
 			return nil, err
-		}
-
-		var rdr io.Reader
-		if body != nil {
-			rdr = bytes.NewReader(body)
-		}
-
-		req, err := http.NewRequestWithContext(ctx, method, fullURL, rdr)
-		if err != nil {
-			return nil, err
-		}
-		for k, vs := range reqHeader {
-			for _, v := range vs {
-				req.Header.Add(k, v)
-			}
-		}
-		// Carry the correlation id across the hop so the callee logs under the
-		// same id — it rides the caller's context. Set only when present.
-		if cid := propagation.CorrelationID(ctx); cid != "" {
-			req.Header.Set(propagation.HeaderCorrelationID, cid)
-		}
-		req.Header.Set(headerAuthorization, "DPoP "+token)
-		req.Header.Set(headerDPoP, proof)
-		if body != nil && req.Header.Get("Content-Type") == "" {
-			req.Header.Set("Content-Type", "application/json")
 		}
 
 		resp, err := httpc.Do(req)
 		if err != nil {
 			return nil, fmt.Errorf("auth-client: %s %s: %w", method, fullURL, err)
 		}
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<24))
-		_ = resp.Body.Close()
 
-		if resp.StatusCode == http.StatusUnauthorized {
-			if n := resp.Header.Get(headerDPoPNonce); n != "" && attempt == 0 {
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			if n := resp.Header.Get(headerDPoPNonce); n != "" {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, challengeDrainLimit))
+				_ = resp.Body.Close()
 				c.setResourceNonce(nonceKey, n)
 
 				continue
 			}
 		}
 
-		return &BackgroundResponse{
-			StatusCode: resp.StatusCode,
-			Header:     resp.Header.Clone(),
-			Body:       respBody,
-		}, nil
+		return resp, nil
 	}
 
 	return nil, fmt.Errorf("auth-client: %s %s failed after nonce retry", method, fullURL)
+}
+
+// newSignedRequest builds one attempt of a call: the caller's headers, the
+// correlation id, the token and a fresh DPoP proof carrying the cached resource
+// nonce for nonceKey.
+func (c *Client) newSignedRequest(ctx context.Context, nonceKey, token, method, fullURL string, reqHeader http.Header, body []byte) (*http.Request, error) {
+	proof, err := dpop.GenerateProof(c.dpopKey, method, fullURL, token, c.resourceNonce(nonceKey))
+	if err != nil {
+		return nil, err
+	}
+
+	var rdr io.Reader
+	if body != nil {
+		rdr = bytes.NewReader(body)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, rdr)
+	if err != nil {
+		return nil, err
+	}
+	for k, vs := range reqHeader {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	// Carry the correlation id across the hop so the callee logs under the
+	// same id — it rides the caller's context. Set only when present.
+	if cid := propagation.CorrelationID(ctx); cid != "" {
+		req.Header.Set(propagation.HeaderCorrelationID, cid)
+	}
+	req.Header.Set(headerAuthorization, "DPoP "+token)
+	req.Header.Set(headerDPoP, proof)
+	if body != nil && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	return req, nil
+}
+
+// readCapped reads r to its end when it holds at most limit bytes. A longer body
+// is *ResponseTooLargeError and a read that fails is an error wrapping the cause;
+// neither answers the bytes read so far.
+func readCapped(r io.Reader, limit int64, method, fullURL string) ([]byte, error) {
+	if limit < 0 {
+		return nil, fmt.Errorf("auth-client: %s %s: a read limit of %d bytes", method, fullURL, limit)
+	}
+	// One byte past the limit tells a body of exactly limit bytes from a longer
+	// one; at the largest limit there is no byte past it to read.
+	n := limit
+	if n < math.MaxInt64 {
+		n++
+	}
+	b, err := io.ReadAll(io.LimitReader(r, n))
+	if err != nil {
+		return nil, fmt.Errorf("auth-client: %s %s: reading the answer: %w", method, fullURL, err)
+	}
+	if int64(len(b)) > limit {
+		return nil, &ResponseTooLargeError{Method: method, URL: fullURL, Limit: limit}
+	}
+
+	return b, nil
 }

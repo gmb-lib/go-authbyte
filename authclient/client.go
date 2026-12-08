@@ -41,8 +41,8 @@ type Client struct {
 	tokenURL string
 	httpc    *http.Client
 	// httpcNoTimeout shares the transport but carries no client-level timeout;
-	// used by the *WithTimeout call variants, where the per-call context deadline
-	// is the only ceiling. Never used without a deadline.
+	// used by the *WithTimeout call variants and the streamed calls, where the
+	// per-call context deadline is the only ceiling. Never used without a deadline.
 	httpcNoTimeout *http.Client
 
 	mu     sync.Mutex
@@ -122,11 +122,20 @@ func New(cfg *Configuration, opts ...Options) (*Client, error) {
 		// otel-instrumented transport so outbound S2S calls (service-token mint,
 		// DoService background DPoP requests, PostJSON) appear as client spans and
 		// propagate trace context to the callee. No-op when tracing is inert.
-		httpc:          &http.Client{Timeout: 15 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport)},
-		httpcNoTimeout: &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)},
+		httpc:          &http.Client{Timeout: 15 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport), CheckRedirect: answerRedirects},
+		httpcNoTimeout: &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport), CheckRedirect: answerRedirects},
 		tokens:         make(map[string]*cachedToken),
 		nonces:         make(map[string]string),
 	}, nil
+}
+
+// answerRedirects hands a redirect back to the caller instead of following it.
+// A followed redirect would carry the token and the proof to another address,
+// where the proof, signed for the first address, is refused anyway: the caller
+// would get a refusal in place of the redirect, and the token would have
+// travelled for nothing.
+func answerRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 func newReplayStore(cfg *Configuration, rc redis.UniversalClient) (replay.Store, error) {

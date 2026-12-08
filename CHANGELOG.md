@@ -4,6 +4,32 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.49.0
+
+A streamed form of the service calls for file bytes, and the buffered calls no longer hand over a shortened answer. Read "Before you use it" before you bump: an answer that used to come back cut now comes back as an error.
+
+### Added
+
+- **`DoServiceStream`, `DoServiceForTenantStream` and `DoServiceOnBehalfStream`** answer a `*StreamResponse` whose `Body` is the answer's body, unread, for the caller to copy onward and close. Each takes its token exactly as its buffered twin does, and the DPoP proof, the correlation id and the one retry on a resource nonce challenge are the same. The library reads none of the body and limits none of it, so a file of any length arrives whole. An answer of any status is returned this way, a refusal included.
+- **A streamed call runs with no client-level timeout** (the 15-second one would cut a long body), so the context's deadline is its only limit: **a context without a deadline is refused** with `ErrNoDeadline` (found with `errors.Is`) before a token is asked for. Cancelling the context ends a body read that is under way with an error. The `...WithTimeout` forms have no streamed twin; the context's deadline does what they do.
+- **`ReadAtMost(res, max)`** reads a streamed answer's body when it holds at most `max` bytes and closes it: for a refusal's small JSON, never for file bytes. A negative `max` is an error.
+- **`StreamResponse.BodyWithCancel(cancel)`** answers the body as a reader whose `Close` also cancels the call's context: for a writer that reads the body after the handler has returned (fasthttp's `SetBodyStream`), so the context lives as long as the copy.
+- **`ResponseTooLargeError`** (`Method`, `URL`, `Limit`, no part of the body), found with `errors.As`, and the constant **`BufferedBodyLimit`** (16 MiB).
+
+### Changed
+
+- **An answer longer than 16 MiB is now an error on the buffered calls** (`DoService`, `DoServiceForTenant`, `DoServiceOnBehalf`, their `...WithTimeout` forms and `DoWithToken`). Before, the body was cut at 16 MiB and returned with its status as if it were whole; now the call returns `*ResponseTooLargeError` and no response. The limit is unchanged and not configurable: file bytes belong on the streamed calls.
+- **A body that cannot be read to the end its answer declares is now an error** on the same calls: a connection lost in the middle of the body, or a deadline that passes while it is read. Before, the bytes that had arrived were returned with the status as a whole answer. The error wraps the cause (`io.ErrUnexpectedEOF` for a connection closed early). An answer that declares no length ends where the connection ends, so a cut there still cannot be seen; Go and fasthttp services always declare one.
+- The body of a nonce challenge, which is thrown away before the request is repeated, is read to at most 1 MiB.
+- **No call follows a redirect any more** (the service calls, the streamed calls and the token request): a `3xx` is returned as the answer. Before, the client followed it and sent the token and the proof to the new address, where the proof, signed for the first address, was refused: the caller got a `401` in place of the redirect, and the token had travelled for nothing.
+
+### Before you use it
+
+- A caller that reads files or other bodies that can exceed 16 MiB through a buffered call moves that read to a streamed call, closes the body, and checks the length and digest it expects while it copies: a status cannot be changed after the first byte has been sent onward.
+- A test that pinned the old cut (a 16 MiB answer with a `200`, or a short body after a dropped connection) now gets an error.
+- A context passed to a streamed call needs a deadline: `context.WithTimeout` around the request's own context, sized for the largest file. The context and the body must live until the copy ends; when the body is handed to a writer that reads it after the handler returns, hand it `BodyWithCancel(cancel)`.
+- A caller that relied on a redirect being followed gets the `3xx` now. A callee that checks the proof already refused such a call at the new address; a redirect to an address that needs no token (a pre-signed store address, say) used to be followed and is now returned to the caller.
+
 ## v0.48.0
 
 A fix to the inbound middleware that changes what the proof check compares, and a change to what the outbound helpers sign. No exported symbol changes, but read "Before you use it" before you bump.
