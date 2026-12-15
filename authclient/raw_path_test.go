@@ -301,10 +301,24 @@ func TestAQueryAndAFragmentAreIgnored(t *testing.T) {
 	s := newPathServer(t)
 
 	runAccepted(t, s, []pathRow{
-		{name: "query and fragment on the request", wire: itemsPrefix + "x?a=b#frag", signed: itemsPrefix + "x"},
 		{name: "query on the request", wire: itemsPrefix + "x?a=b", signed: itemsPrefix + "x"},
 		{name: "query given to the generator", wire: itemsPrefix + "x", signed: itemsPrefix + "x?a=b"},
 	})
+}
+
+// A fragment never belongs in a request line (RFC 9112 §3.2: the origin form is
+// a path and an optional query), and the HTTP server refuses one with 400 before
+// any handler runs, so the gate is never asked about it.
+func TestAFragmentOnTheRequestLineIsRefusedBeforeTheGate(t *testing.T) {
+	s := newPathServer(t)
+	token := s.token(t)
+	before := s.started.Load()
+
+	proof := forgeProof(t, s.caller.dpopKey, http.MethodGet, s.baseURL+itemsPrefix+"x", token)
+	rep := sendRaw(t, s, itemsPrefix+"x?a=b#frag", "Authorization: DPoP "+token, "DPoP: "+proof)
+
+	qt.Check(t, qt.Equals(rep.status, http.StatusBadRequest))
+	qt.Check(t, qt.Equals(s.started.Load(), before))
 }
 
 // Control: a proof whose own htu holds a query is refused, as before: the

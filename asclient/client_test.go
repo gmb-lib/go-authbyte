@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -331,8 +332,11 @@ func TestIdentityBindsAccessToken(t *testing.T) {
 func TestDefaultClientIsTraced(t *testing.T) {
 	c := New("https://public", "https://internal", "client-1", "https://app/callback")
 
-	_, ok := c.httpc.Transport.(*otelhttp.Transport)
-	qt.Check(t, qt.IsTrue(ok))
+	// otelhttp exports no transport type: NewTransport answers an http.RoundTripper,
+	// so the check compares the client's transport with the type NewTransport makes.
+	traced := otelhttp.NewTransport(http.DefaultTransport)
+	qt.Check(t, qt.Equals(fmt.Sprintf("%T", c.httpc.Transport), fmt.Sprintf("%T", traced)))
+	qt.Check(t, qt.Not(qt.Equals(c.httpc.Transport, http.DefaultTransport)))
 	qt.Check(t, qt.Equals(c.httpc.Timeout, DefaultTimeout))
 }
 
@@ -345,8 +349,7 @@ func TestWithHTTPClientIsHonoured(t *testing.T) {
 	qt.Check(t, qt.Equals(c.httpc, own))
 
 	def := New("https://public", "https://internal", "client-1", "https://app/callback", WithHTTPClient(nil))
-	_, ok := def.httpc.Transport.(*otelhttp.Transport)
-	qt.Check(t, qt.IsTrue(ok))
+	qt.Check(t, qt.Equals(fmt.Sprintf("%T", def.httpc.Transport), fmt.Sprintf("%T", otelhttp.NewTransport(http.DefaultTransport))))
 }
 
 // TestOutboundCarriesCorrelationID proves the proof-carrying token/identity hop
