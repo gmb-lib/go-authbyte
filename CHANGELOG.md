@@ -4,6 +4,16 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.50.1
+
+Nothing in the library changes; only how its tests are run.
+
+### Changed
+
+- **Each tree is tested once.** The pipeline's tests run on the push that brings a tree; a pull request, the merge to
+  main and a release of the same files (Markdown files aside) find that run's proof and skip them. A change of any
+  other file, a hotfix on main included, is a new tree and is tested.
+
 ## v0.50.0
 
 The assistant rule moves into the `claims` package, and the proof check no longer takes the address it compares with from any sender. Read "Before you use it" before you bump: a service behind a TLS-ending proxy must list that proxy as trusted.
