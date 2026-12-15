@@ -162,7 +162,12 @@ export async function decide({ event, ref, runId, repo, key, get, readDigest, su
     }
     const short = key.slice(0, 10);
     const list = await get(`/repos/${repo}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=${MAX_RUNS}`);
-    const runs = list.workflow_runs.filter((r) => String(r.id) !== String(runId)).slice(0, MAX_RUNS);
+    // Only a push run of this repository's own ci.yml on main or develop can vouch for a tree: a push to a side
+    // branch may carry an edited ci.yml whose suite only prints a key, and such a run must never prove anything.
+    const runs = list.workflow_runs
+      .filter((r) => String(r.id) !== String(runId))
+      .filter((r) => (r.head_branch === "main" || r.head_branch === "develop") && r.path === ".github/workflows/ci.yml")
+      .slice(0, MAX_RUNS);
     let seenProof = false;
     for (const run of runs) {
       const { jobs } = await get(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`);
