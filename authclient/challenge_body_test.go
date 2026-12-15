@@ -90,6 +90,24 @@ type bodyServer struct {
 func newBodyServer(t *testing.T, mutate func(*Configuration)) *bodyServer {
 	t.Helper()
 
+	return newBodyServerTrusting(t, mutate, "")
+}
+
+// newBodyServerTrusting starts the same server with the proxies it trusts set
+// to trusted, a ";"-separated list of addresses. Empty leaves the test
+// application's own setting, which trusts every sender.
+func newBodyServerTrusting(t *testing.T, mutate func(*Configuration), trusted string) *bodyServer {
+	t.Helper()
+
+	return newBodyServerWith(t, mutate, trusted)
+}
+
+// newBodyServerWith is newBodyServerTrusting that can also run the given
+// middleware before everything else, as a service runs the framework's
+// real-address middleware.
+func newBodyServerWith(t *testing.T, mutate func(*Configuration), trusted string, first ...azugo.RequestHandlerFunc) *bodyServer {
+	t.Helper()
+
 	issuer := newIssuerStub(t)
 
 	cfg := loadBodyTestConfig(t, issuer.srv.URL)
@@ -118,7 +136,25 @@ func newBodyServer(t *testing.T, mutate func(*Configuration)) *bodyServer {
 	s.baseURL = fmt.Sprintf("http://127.0.0.1:%d", port)
 	t.Setenv("SERVER_URLS", s.baseURL)
 
+	// The test application trusts every sender until told otherwise, and starting
+	// it does not read REVERSE_PROXY_TRUSTED_IPS, so a list is applied to the
+	// router's options directly.
 	app := azugo.NewTestApp()
+
+	if trusted != "" {
+		app.RouterOptions().Proxy.Clear()
+
+		for _, addr := range strings.Split(trusted, ";") {
+			app.RouterOptions().Proxy.Add(addr)
+		}
+	}
+
+	if len(first) > 0 {
+		// The headers the framework's real-address middleware reads the client's
+		// address from, as its own configuration sets them.
+		app.RouterOptions().Proxy.TrustedHeaders = []string{"X-Real-IP", "X-Forwarded-For"}
+		app.UsePriority(first...)
+	}
 
 	// Count every request that reaches the application, other than the relay's
 	// own, whether or not a route answers it.

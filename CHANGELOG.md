@@ -4,6 +4,32 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.50.0
+
+The assistant rule moves into the `claims` package, and the proof check no longer takes the address it compares with from any sender. Read "Before you use it" before you bump: a service behind a TLS-ending proxy must list that proxy as trusted.
+
+### Added
+
+- **`claims.AssistantOf(subject, chain)`** answers the assistant a pass was made through: an assistant is a member acting for one person, read only from the token's `act` chain (`Actor.Chain()`), never from anything a caller sends. No assistant in the chain answers `""` and no error; exactly one of the shape `svc:assistant-` followed by a 26-character upper-case ULID, on a person's subject, answers that key. Otherwise it returns one of three errors: **`ErrAssistantTwice`** (more than one assistant in the chain), **`ErrAssistantShape`** (an assistant key of another shape) and **`ErrAssistantForNonPerson`** (an assistant on a subject that is empty or a service's). Their texts are the sentences a service sends to the caller when it refuses the pass, and they do not change.
+- **`claims.IsPersonSubject(subject)`** reports whether a subject is not empty (after trimming) and not a service's, and the constant **`claims.AssistantSubjectPrefix`** (`svc:assistant-`).
+
+### Fixed
+
+- **The proof check honours `X-Forwarded-Proto` and `X-Forwarded-Host` only when the connection's own peer is a trusted proxy.** Before, any sender's values were used, so the address a proof was compared with could name another scheme or host. Now the scheme is the connection's (TLS or not) and the host is the request's own (its `Host` header, or the host of an absolute-form request line, which the server takes first), and the first value of each forwarded header replaces them only when the peer of the connection is a proxy the service lists (azugo's `REVERSE_PROXY_TRUSTED_IPS`). Trust is judged on that peer, not on the client address the framework's real-address middleware sets from headers, so a header cannot switch it on and a proxy listed by its address is recognised behind that middleware. A forwarded scheme other than `http` or `https`, and a forwarded host that is not a plain `host` or `host:port`, are ignored. A host the router was configured with (azugo's `RouterOptions.Host`) is no longer used for the compared address, where the old code's `ctx.Host()` returned it first; no fleet service sets it, but a service that does must know.
+
+### Changed
+
+- **Go 1.27.5**, for four advisories in the standard library that the library's own calls reach (GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052). A service that takes this version builds with Go 1.27.5 or later.
+
+### Before you use it
+
+- A service behind a TLS-ending proxy that checks proofs must list that proxy's address or network in `REVERSE_PROXY_TRUSTED_IPS`, or every bound call is refused with `invalid_dpop_proof`: the proof is signed for the public address and the service now compares it with the address the proxy connected to.
+- An unset `REVERSE_PROXY_TRUSTED_IPS` trusts `127.0.0.1` (azugo's default), so a peer on the loopback address, such as a sidecar, is a trusted proxy unless the variable says otherwise.
+- The proxy must set `X-Forwarded-Proto` and `X-Forwarded-Host` itself, replacing any value a client sent, never append to or pass them through: a listed proxy's values are taken as true.
+- `REVERSE_PROXY_TRUSTED_IPS="*"` trusts every sender, so a service that sets it keeps the old behaviour (any caller's forwarded values are used). List the proxy's address or network instead.
+- The `Host` header is still the caller's: the check ties a proof to the address the request reached, not to a host the caller cannot choose.
+- A service that copied the assistant rule can call `claims.AssistantOf` and keep its refusal texts: pass the errors' text (`err.Error()`) as the refusal's sentence.
+
 ## v0.49.0
 
 A streamed form of the service calls for file bytes, and the buffered calls no longer hand over a shortened answer. Read "Before you use it" before you bump: an answer that used to come back cut now comes back as an error.

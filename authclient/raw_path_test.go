@@ -101,7 +101,7 @@ func (s *bodyServer) callRow(t *testing.T, r pathRow) rawReply {
 		signed = r.wire
 	}
 
-	if !strings.HasPrefix(signed, "http") {
+	if !strings.Contains(signed, "://") {
 		signed = s.baseURL + signed
 	}
 

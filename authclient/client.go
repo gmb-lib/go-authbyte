@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -278,25 +279,162 @@ func (c *Client) parseToken(ctx context.Context, tokenStr string) (*claims.Claim
 }
 
 // requestURL reconstructs the absolute request URL for DPoP htu matching,
-// honouring gateway-set X-Forwarded-Proto / X-Forwarded-Host so the htu matches
-// the public URL the caller signed its proof for when TLS terminates at the
-// edge rather than the pod. The gateway must strip these from client traffic.
+// starting from the connection's own scheme (whether it is TLS) and the request's host
+// (the Host header, or the host of an absolute-form request line, which the
+// server takes first; either way the caller's own choice). The first value of X-Forwarded-Proto and X-Forwarded-Host replaces
+// them only when the connection's own peer is a proxy the service trusts
+// (azugo's REVERSE_PROXY_TRUSTED_IPS), so the htu matches the public URL the
+// caller signed its proof for when TLS terminates at the proxy rather than the
+// pod. Trust is judged on the peer of the connection, never on an address a
+// header names, and the framework's own idea of the client's address (which its
+// real-address middleware rewrites from headers) is not used. A trusted proxy
+// must set both headers itself, replacing any a client sent. A forwarded scheme
+// other than http or https is ignored, and so is a forwarded host that is not a
+// plain host or host:port.
 // The path is the one that arrived, undecoded: see requestPath.
 func requestURL(ctx *azugo.Context) string {
 	scheme := "http"
-	if ctx.IsTLS() {
+	if ctx.Context().IsTLS() {
 		scheme = "https"
 	}
-	if p := firstForwardedValue(ctx.Header.Get("X-Forwarded-Proto")); p != "" {
-		scheme = p
-	}
 
-	host := ctx.Host()
-	if h := firstForwardedValue(ctx.Header.Get("X-Forwarded-Host")); h != "" {
-		host = h
+	host := string(ctx.Context().Host())
+
+	if peerIsTrustedProxy(ctx) {
+		switch p := strings.ToLower(firstForwardedValue(ctx.Header.Get("X-Forwarded-Proto"))); p {
+		case "http", "https":
+			scheme = p
+		}
+
+		if h := firstForwardedValue(ctx.Header.Get("X-Forwarded-Host")); isHostPort(h) {
+			host = h
+		}
 	}
 
 	return scheme + "://" + host + requestPath(ctx)
+}
+
+// peerIsTrustedProxy reports whether the address on the other end of the
+// connection itself is one the service lists as a trusted proxy. The framework's
+// own check reads the client address, which its real-address middleware sets
+// from request headers; this one reads the connection, which no request can
+// change. No connection, or one that is not TCP, is not trusted.
+func peerIsTrustedProxy(ctx *azugo.Context) bool {
+	opts := ctx.RouterOptions().Proxy
+
+	if opts.TrustAll {
+		return true
+	}
+
+	conn := ctx.Context().Conn()
+	if conn == nil {
+		return false
+	}
+
+	addr, ok := conn.RemoteAddr().(*net.TCPAddr)
+	if !ok || addr == nil || addr.IP == nil {
+		return false
+	}
+
+	for _, ip := range opts.TrustedIPs {
+		if ip.Equal(addr.IP) {
+			return true
+		}
+	}
+
+	for _, n := range opts.TrustedNetworks {
+		if n.Contains(addr.IP) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// isHostPort reports whether h is a host or host:port and nothing more: a
+// hostname of letters, digits, hyphens and dots, an IPv4 address, or an IPv6
+// address in square brackets, with an optional port of 1 to 65535. Anything
+// else (a path, a query, user information, an empty host, a stray colon) is not.
+func isHostPort(h string) bool {
+	if h == "" {
+		return false
+	}
+
+	if strings.HasPrefix(h, "[") {
+		end := strings.IndexByte(h, ']')
+		if end < 0 {
+			return false
+		}
+
+		lit, rest := h[1:end], h[end+1:]
+		if net.ParseIP(lit) == nil || !strings.Contains(lit, ":") {
+			return false
+		}
+
+		for _, r := range lit {
+			if !isIPv6LiteralRune(r) {
+				return false
+			}
+		}
+
+		return rest == "" || (rest[0] == ':' && isPort(rest[1:]))
+	}
+
+	host := h
+
+	if strings.Contains(h, ":") {
+		var port string
+
+		var err error
+
+		host, port, err = net.SplitHostPort(h)
+		if err != nil || !isPort(port) {
+			return false
+		}
+	}
+
+	if host == "" {
+		return false
+	}
+
+	for _, r := range host {
+		if !isHostNameRune(r) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// isIPv6LiteralRune reports whether r may stand inside a bracketed IPv6 literal:
+// a hex digit, a colon, or a dot (for an embedded IPv4 part).
+func isIPv6LiteralRune(r rune) bool {
+	return r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F' || r == ':' || r == '.'
+}
+
+// isHostNameRune reports whether r may stand in a host name: a letter, a digit, a
+// hyphen or a dot.
+func isHostNameRune(r rune) bool {
+	return r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-' || r == '.'
+}
+
+// isPort reports whether p is a decimal port number from 1 to 65535.
+func isPort(p string) bool {
+	if p == "" || len(p) > 5 {
+		return false
+	}
+
+	n := 0
+
+	for _, r := range p {
+		if r < '0' || r > '9' {
+			return false
+		}
+
+		n = n*10 + int(r-'0')
+	}
+
+	return n >= 1 && n <= 65535
 }
 
 // firstForwardedValue returns the first, trimmed value of a possibly

@@ -72,8 +72,14 @@ the underlying error, so an expired service token, a wrong audience and a replay
 distinguishable in your own logs. A missing or stale DPoP nonce is not a refusal — it is answered
 `401` with a fresh `DPoP-Nonce`, which the outbound client below retries transparently.
 
-**The address the proof is compared with.** The scheme and host are the request's own (or the first value of
-`X-Forwarded-Proto` and `X-Forwarded-Host` a gateway sets), followed by the path exactly as it arrived on the
+**The address the proof is compared with.** The scheme is the connection's (TLS or not) and the host is the request's own (its `Host` header, or the host of an absolute-form request line), which is the
+caller's own choice, or the first value of
+`X-Forwarded-Proto` (only `http` or `https`) and `X-Forwarded-Host` (only a plain `host` or `host:port`) when the
+connection's own peer is a proxy the service lists (`REVERSE_PROXY_TRUSTED_IPS`, by address or network; `*` trusts every
+sender, which keeps the old behaviour; unset, it trusts `127.0.0.1`, so a loopback peer such as a sidecar is a trusted
+proxy); from any other peer those headers are ignored. Trust is judged on the
+connection's peer, never on an address a header names, and a trusted proxy must set both headers itself, replacing
+any a client sent. They are followed by the path exactly as it arrived on the
 request line, before any decoding: the string the router matches its routes on and the one a caller signs. It is
 never decoded and never written again, so a part holding `%2F`, `%25`, `%28` or a comma is compared as the caller
 wrote it. The one normalisation is that the two hex digits of an escape are compared without regard to case
