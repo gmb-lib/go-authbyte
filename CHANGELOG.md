@@ -4,7 +4,29 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
-## v0.50.1
+## v0.51.0
+
+**Brings Azugo v0.52** (through go-platform-kit v1.15.0) **and OpenTelemetry's otelhttp v0.73.0.** No source change in
+the library's own code; one test adjusted to otelhttp's new API.
+
+### Changed
+
+- **go-platform-kit v1.15.0, Azugo v0.52.1, Azugo Core v0.52.1 and fasthttp v1.83.0**, with `golang-jwt/jwt/v5`
+  v5.4.0, `go-redis/v9` v9.24.1 and `golang.org/x/crypto` v0.62.0. A service that takes this version inherits Azugo
+  v0.52: read go-platform-kit v1.15.0's entry for what it changes (cookies secure by default and
+  `CookieDefaultSecurity()` removed, the request context after the request ends, forwarded headers read from the right).
+- **otelhttp v0.73.0** traces the outbound clients this library builds (`asclient`, `authclient`): a client span is now
+  named by the HTTP method alone (`GET`, where it was `HTTP GET`), and the request and response body-size metrics and
+  the `url.scheme` metric attribute are opt-in (`OTEL_GO_X_HTTP_METRICS_OPTIN`, `OTEL_GO_X_HTTP_METRIC_ATTRIBUTES_OPTIN`).
+  A filter or dashboard that names `HTTP GET` needs the new name.
+- **fasthttp v1.83.0 refuses a request line that carries a fragment** (`GET /path?a=b#frag`) with `400` before any
+  handler runs, as RFC 9112 §3.2 allows no fragment in a request target; the auth gate is never asked about one. Its
+  test now pins that refusal.
+- **Each tree is tested once.** The pipeline's tests run on the push that brings a tree; a pull request, the merge to
+  main and a release of the same files (Markdown files aside) find that run's proof and skip them. A change of any
+  other file, a hotfix on main included, is a new tree and is tested.
+
+## v0.50.1 (not released; folded into v0.51.0)
 
 Nothing in the library changes; only how its tests are run.
 
