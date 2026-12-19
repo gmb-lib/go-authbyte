@@ -454,7 +454,9 @@ func TestDeriveCapRefusesAtOnceWhenFull(t *testing.T) {
 	}
 
 	hold <- struct{}{}
-	<-results
+	if err := <-results; !errors.Is(err, ErrInvalid) {
+		t.Fatalf("the check let through first: got %v, want ErrInvalid", err)
+	}
 
 	f.derive.mu.Lock()
 	f.derive.hold = nil
@@ -465,7 +467,9 @@ func TestDeriveCapRefusesAtOnceWhenFull(t *testing.T) {
 	}
 
 	close(hold)
-	<-results
+	if err := <-results; !errors.Is(err, ErrInvalid) {
+		t.Fatalf("the check let through last: got %v, want ErrInvalid", err)
+	}
 }
 
 func TestCancelledContextDerivesNothingAndFreesItsSlot(t *testing.T) {
