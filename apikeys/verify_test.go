@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,17 +13,25 @@ import (
 )
 
 // countingDerive stands in for argon2id: cheap and deterministic, it records every call's cost
-// parameters and can hold calls back so a test can fill the derive slots.
+// parameters and input sizes and can hold calls back so a test can fill the derive slots.
 type countingDerive struct {
 	mu    sync.Mutex
 	calls []Params
+	sizes []deriveSizes
 	hold  chan struct{}
 	held  chan struct{}
+}
+
+// deriveSizes are the lengths a derive was asked to work on.
+type deriveSizes struct {
+	secret, salt int
+	tag          uint32
 }
 
 func (d *countingDerive) derive(secret, salt []byte, p Params, n uint32) []byte {
 	d.mu.Lock()
 	d.calls = append(d.calls, p)
+	d.sizes = append(d.sizes, deriveSizes{secret: len(secret), salt: len(salt), tag: n})
 	hold, held := d.hold, d.held
 	d.mu.Unlock()
 
@@ -59,6 +66,13 @@ func (d *countingDerive) last() Params {
 	defer d.mu.Unlock()
 
 	return d.calls[len(d.calls)-1]
+}
+
+func (d *countingDerive) lastSizes() deriveSizes {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.sizes[len(d.sizes)-1]
 }
 
 // memStore is a key store the way a service keeps one: a stored string per lookup part; a revoked
@@ -191,6 +205,10 @@ func TestWrongUnknownAndMalformedKeysAreRefusedWithTheSameWork(t *testing.T) {
 	other := f.mint(t) // never stored: its lookup part is unknown
 	wrong := mutateSecret(t, f.scheme, k.Key.Reveal())
 
+	// The work is compared by what each check asks of the derive, not by a clock:
+	// the derive is the cost being equalised, and its time follows from these.
+	alike := deriveSizes{secret: secretLen, salt: saltLen, tag: tagLen}
+
 	for name, key := range map[string]string{
 		"wrong secret":   wrong,
 		"unknown lookup": other.Key.Reveal(),
@@ -211,62 +229,10 @@ func TestWrongUnknownAndMalformedKeysAreRefusedWithTheSameWork(t *testing.T) {
 		if p := f.derive.last(); p != DefaultParams() {
 			t.Fatalf("%s: derived at %+v, want the scheme's %+v", name, p, DefaultParams())
 		}
-	}
-}
 
-func TestWrongUnknownAndMalformedKeysTakeAlikeTime(t *testing.T) {
-	if testing.Short() {
-		t.Skip("runs real argon2id derives")
-	}
-
-	s, err := NewScheme(Config{Scheme: "tk"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	st := newMemStore()
-
-	k, err := s.Mint()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	st.put(k)
-	other, _ := s.Mint()
-
-	v, err := s.NewVerifier(st.lookup, VerifierConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	median := func(key string) time.Duration {
-		var runs []time.Duration
-
-		for range 7 {
-			start := time.Now()
-			_, _ = v.Verify(context.Background(), "caller", key)
-			runs = append(runs, time.Since(start))
+		if got := f.derive.lastSizes(); got != alike {
+			t.Fatalf("%s: derived over %+v, want %+v", name, got, alike)
 		}
-
-		slices.Sort(runs)
-
-		return runs[len(runs)/2]
-	}
-
-	times := map[string]time.Duration{
-		"wrong secret":   median(mutateSecret(t, s, k.Key.Reveal())),
-		"unknown lookup": median(other.Key.Reveal()),
-		"malformed":      median("not a key"),
-	}
-
-	fastest, slowest := time.Duration(1<<62), time.Duration(0)
-	for _, d := range times {
-		fastest, slowest = min(fastest, d), max(slowest, d)
-	}
-
-	// Coarse on purpose: the derive is the cost being equalised, and it dwarfs everything else.
-	if slowest > 2*fastest {
-		t.Fatalf("median times differ by more than twice: %v", times)
 	}
 }
 

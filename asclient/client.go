@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/gmb-lib/go-authbyte/dpop"
+	"github.com/gmb-lib/go-authbyte/internal/outbound"
 	"github.com/gmb-lib/go-authbyte/jwks"
 	"github.com/gmb-lib/go-platform-kit/propagation"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -325,6 +326,10 @@ func setCorrelation(ctx context.Context, req *http.Request) {
 func (c *Client) dpopDo(ctx context.Context, key *ecdsa.PrivateKey, method, path, accessToken, contentType string, body []byte) ([]byte, int, error) {
 	fullURL := c.internalURL + path
 	var nonce string
+
+	// net/http may read its context after the call answered; see package outbound.
+	ctx, stop := outbound.Context(ctx)
+	defer stop()
 
 	for attempt := 0; attempt < 2; attempt++ {
 		proof, err := dpop.GenerateProof(key, method, fullURL, accessToken, nonce)

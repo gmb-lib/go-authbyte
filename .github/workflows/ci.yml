@@ -25,7 +25,7 @@ jobs:
   # even a failure of this job itself: the suite runs unless the lookup positively found a proof. A skip is
   # announced in the job's notice and summary. No base-image clause: the Go tests do not depend on an image.
   proven:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     permissions:
       contents: read
       actions: read
@@ -48,7 +48,7 @@ jobs:
     needs: proven
     # Runs unless the lookup positively found a proof; a failed lookup job is not a proof.
     if: ${{ !cancelled() && needs.proven.outputs.found != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod          # single source of truth
-          cache: true
+          cache: ${{ vars.CI_RUNS_ON == '' }}
           cache-dependency-path: go.sum
 
       - run: go mod download
@@ -75,6 +75,7 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
+          skip-cache: ${{ vars.CI_RUNS_ON != '' }}
 
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
@@ -99,7 +100,7 @@ jobs:
     needs: proven
     # Runs unless the lookup positively found a proof; a failed lookup job is not a proof.
     if: ${{ !cancelled() && needs.proven.outputs.found != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Record what this run proves, for the `proven` job of later runs.
@@ -108,7 +109,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: ${{ vars.CI_RUNS_ON == '' }}
           cache-dependency-path: go.sum
       - name: Fuzz (30s per target)
         run: |

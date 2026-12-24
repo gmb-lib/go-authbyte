@@ -11,8 +11,11 @@ import (
 
 // ExchangeKey exchanges an API key a caller presented to this service for a token toward audience
 // [RFC 8693 §2.1]: this client authenticates with its own credentials and DPoP proof, as for every
-// exchange, and names the key's type, apikeys.TokenType, so the authority checks it as a key. The token
-// is bound to this client's key, so DoWithToken presents it.
+// exchange, and names the key's type, apikeys.TokenType. The token is bound to this client's key, so
+// DoWithToken presents it.
+//
+// The call needs an authorization server that accepts that subject token type and checks the key;
+// authbyte-core does not at present, and refuses the exchange.
 //
 // It answers the token and the lifetime the authority gave it, and caches nothing: how long a token made
 // from a key may be reused is the calling service's decision, as the key can be taken away at any

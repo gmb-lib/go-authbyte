@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gmb-lib/go-authbyte/dpop"
+	"github.com/gmb-lib/go-authbyte/internal/outbound"
 	"github.com/gmb-lib/go-platform-kit/propagation"
 )
 
@@ -157,6 +158,11 @@ const challengeDrainLimit int64 = 1 << 20
 func (c *Client) doBackgroundWith(ctx context.Context, httpc *http.Client, nonceKey, token, method, fullURL string, reqHeader http.Header, body []byte) (*BackgroundResponse, error) {
 	method = strings.ToUpper(method)
 
+	// net/http may read its context after the call answered; see package outbound.
+	// The answer's body is read below, so the context lives until this returns.
+	ctx, stop := outbound.Context(ctx)
+	defer stop()
+
 	resp, err := c.send(ctx, httpc, nonceKey, token, method, fullURL, reqHeader, body)
 	if err != nil {
 		return nil, err
@@ -178,7 +184,8 @@ func (c *Client) doBackgroundWith(ctx context.Context, httpc *http.Client, nonce
 // send issues the request with the given token through httpc, attaching a fresh
 // DPoP proof and the correlation id, and retries once on a resource DPoP-Nonce
 // challenge. It answers the response with its body unread: the caller reads and
-// closes it. method is already upper-case.
+// closes it. method is already upper-case. ctx is one outbound.Context answered,
+// never a request's own: the caller stops it once it is done with the body.
 func (c *Client) send(ctx context.Context, httpc *http.Client, nonceKey, token, method, fullURL string, reqHeader http.Header, body []byte) (*http.Response, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		req, err := c.newSignedRequest(ctx, nonceKey, token, method, fullURL, reqHeader, body)

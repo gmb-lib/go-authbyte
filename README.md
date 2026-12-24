@@ -751,8 +751,10 @@ if res.Rehash != "" { storeIfStill(res.Lookup, res.Replaces, res.Rehash) } // be
   key at the new parameters costs, not what an old one does.
 
 **A service that receives a key but does not check it** — a door that hands it on
-to the authority, which keeps the stored hashes — reads its shape and exchanges it
-for a token toward the service it calls:
+to an authorization server, which keeps the stored hashes — reads its shape and
+exchanges it for a token toward the service it calls. This needs an authorization
+server that accepts an API key as a subject token; `authbyte-core` does not at
+present, and refuses the exchange:
 
 ```go
 key, err := scheme.Presented(header) // shape only: nothing derived, nothing looked up
@@ -765,9 +767,9 @@ res, err := ac.DoWithToken(ctx, "svc:api", tok, http.MethodGet, url, nil, nil)
 ```
 
 - **The exchange** is RFC 8693's, with the key as the subject token and
-  `apikeys.TokenType` (`urn:gmb:params:oauth:token-type:api-key`) as its type; the
-  authority checks the key as above. The token is bound to the client's own DPoP key,
-  so `DoWithToken` presents it.
+  `apikeys.TokenType` (`urn:gmb:params:oauth:token-type:api-key`) as its type; an
+  authorization server that accepts the type checks the key as above. The token is
+  bound to the client's own DPoP key, so `DoWithToken` presents it.
 - **Nothing is cached** by `ExchangeKey`: how long a token made from a key is reused
   is the calling service's decision, since the key can be taken away at any moment.
 
