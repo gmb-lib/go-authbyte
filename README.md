@@ -650,6 +650,12 @@ if err := keeper.Ready(); err != nil { /* degraded: placed keys grant nothing */
   `Labels` is empty, never nil, when the role has no other names or the register
   answers none; an answer whose names are not a language-to-name object is refused
   like any answer that cannot be read, and the copy stays as it was.
+- **The tenant's assistants**: `Definitions.Assistants` names each assistant (a
+  machine member through which one person works from an AI app) with the ids of the
+  roles it holds. Nil means the register does not say, an empty list that there are
+  none. A service that weighs what an assistant may do refuses while it does not
+  know, and its `Store` answers an empty version while its copy lacks them, so the
+  whole answer is read again.
 - **The copy lives with the service's data**, behind the `Store` interface — five
   methods: the tenants it holds, a copy's version, replace, confirm, and counts.
   The register is reached as the service itself, a member of each tenant, holding

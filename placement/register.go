@@ -70,8 +70,10 @@ func NewRegister(do Doer, baseURL, audience string, groups ...string) (*Register
 }
 
 // definitionsBody is the register's answer: every role of the tenant with its
-// names and every permission it carries there. A register that predates names
-// in other languages answers no labels; the role then has none.
+// names and every permission it carries there, and the tenant's assistants with
+// the roles each holds. A register that predates names in other languages
+// answers no labels; the role then has none. One that predates assistants
+// answers no such member, which stays nil.
 type definitionsBody struct {
 	Roles []struct {
 		ID          string            `json:"id"`
@@ -81,6 +83,7 @@ type definitionsBody struct {
 		Description string            `json:"description"`
 		Permissions []string          `json:"permissions"`
 	} `json:"roles"`
+	Assistants []Assistant `json:"assistants"`
 }
 
 // Definitions implements Source.
@@ -131,6 +134,21 @@ func (r *Register) Definitions(ctx context.Context, tenant, version string) (Def
 			Description: role.Description,
 			Keys:        r.own(role.Permissions),
 		})
+	}
+
+	// An absent or null member leaves the list nil; an empty one stays empty.
+	if body.Assistants != nil {
+		d.Assistants = make([]Assistant, 0, len(body.Assistants))
+	}
+	for _, a := range body.Assistants {
+		if a.Key == "" {
+			return Definitions{}, false, errors.New("placement: the register answered an assistant with no key")
+		}
+		roleIDs := slices.Clone(a.RoleIDs)
+		if roleIDs == nil {
+			roleIDs = []string{}
+		}
+		d.Assistants = append(d.Assistants, Assistant{Key: a.Key, RoleIDs: roleIDs})
 	}
 
 	return d, true, nil

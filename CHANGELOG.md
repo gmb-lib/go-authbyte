@@ -4,6 +4,30 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.53.0
+
+**`placement` copies the tenant's assistants and the roles each holds, and the library takes Azugo v0.53.2.** The new
+field is additive: a `Store` that ignores it behaves as before. A service that must know an assistant's roles keeps them
+in `Replace`, and answers an empty `Version` while it holds a copy without them.
+
+### Added
+
+- **`placement.Assistant`** (`Key`, `RoleIDs`) and **`Definitions.Assistants`**. An assistant is a named machine member
+  of the tenant through which one person works from an AI app, keyed `svc:assistant-<ULID>`; `RoleIDs` are the tenant's
+  roles it holds now, across the tenant, and are never nil. A role id that is not among the roles carries nothing.
+- **Nil and empty differ.** Nil `Assistants` means the register does not say (it predates them); an empty list means the
+  tenant has none. A service that must know an assistant's roles refuses while it does not know.
+- **An assistant with no key** refuses the whole answer, as a role with no id does, and the copy stays as it was.
+- **The version after a bump.** A store that needs the assistants and holds a copy from before them answers an empty
+  version, so the whole answer is read again rather than answered as unchanged.
+
+### Changed
+
+- **Azugo v0.53.2 and Azugo Core v0.52.3**, with fasthttp v1.84.0. A service that takes this version inherits them:
+  Azugo fixes a race between reading a request's context and its release, adds `Context.Unpooled` for code that keeps a
+  context past the request, and `SetContext` now panics on a context derived from the one it is installed in (or from
+  its `Unpooled`). Its proxy now streams an upstream response it does not rewrite.
+
 ## v0.52.0
 
 **Brings Azugo v0.53** (through go-platform-kit v1.16.0). No source change in the library's own code;
