@@ -4,6 +4,24 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.54.0
+
+**Calls made with a request's own context no longer keep reading it after the request ended.** `net/http` can go on
+reading a call's context once the call has answered, and a request context is reused for a later request, so such a
+reader could see that later request's values. No caller has to change anything, and a caller that already passes a
+detached context sees no difference.
+
+### Fixed
+
+- **Token, key-exchange, `DoService`, `DoWithToken`, streamed, `asclient` and JWKS calls** hand `net/http` a context
+  that is safe to read late, whether they were given the request context or one wrapped around it. A wrapper's
+  deadline, cancellation, trace span, baggage, correlation id and app instance id are kept; other values added by a
+  wrapper are not handed to the HTTP transport. The context of a request served through `fasthttpadaptor` is covered
+  too. All of this holds for a call started while its request is still being served. A context a caller wraps around
+  `ctx.Context()` itself is not covered; wrap the `*azugo.Context` instead.
+- **The README and `ExchangeKey`** now say that exchanging an API key needs an authorization server that accepts that
+  subject token type, which `authbyte-core` does not at present.
+
 ## v0.53.0
 
 **`placement` copies the tenant's assistants and the roles each holds, and the library takes Azugo v0.53.2.** The new

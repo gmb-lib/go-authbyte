@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gmb-lib/go-authbyte/internal/outbound"
+
 	jose "github.com/go-jose/go-jose/v4"
 )
 
@@ -147,6 +149,10 @@ func (c *Client) refresh(ctx context.Context, seenAt time.Time) error {
 		return nil
 	}
 	c.lastAttempt = now
+
+	// net/http may read its context after the call answered; see package outbound.
+	ctx, stop := outbound.Context(ctx)
+	defer stop()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
 	if err != nil {

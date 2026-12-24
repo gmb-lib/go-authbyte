@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/gmb-lib/go-authbyte/internal/outbound"
 )
 
 // StreamResponse is an answer whose body has not been read: the streamed
@@ -119,15 +121,21 @@ func ReadAtMost(r *StreamResponse, max int64) ([]byte, error) {
 // doStream sends the call on the timeout-free client and hands the answer back
 // with its body unread.
 func (c *Client) doStream(ctx context.Context, nonceKey, token, method, fullURL string, reqHeader http.Header, body []byte) (*StreamResponse, error) {
+	// The body is the caller's to read, possibly after its handler returned, so the
+	// context is stopped when the body is closed and not before.
+	ctx, stop := outbound.Context(ctx)
+
 	resp, err := c.send(ctx, c.httpcNoTimeout, nonceKey, token, method, fullURL, reqHeader, body)
 	if err != nil {
+		stop()
+
 		return nil, err
 	}
 
 	return &StreamResponse{
 		StatusCode: resp.StatusCode,
 		Header:     resp.Header,
-		Body:       resp.Body,
+		Body:       &cancelOnClose{ReadCloser: resp.Body, cancel: stop},
 		method:     method,
 		url:        fullURL,
 	}, nil

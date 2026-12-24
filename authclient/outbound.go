@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gmb-lib/go-authbyte/dpop"
+	"github.com/gmb-lib/go-authbyte/internal/outbound"
 	"github.com/gmb-lib/go-platform-kit/propagation"
 
 	"azugo.io/azugo"
@@ -232,6 +233,10 @@ func (c *Client) requestDelegatedToken(ctx context.Context, audience, scope, sub
 // returns the issued token + its lifetime.
 func (c *Client) postTokenForm(ctx context.Context, form url.Values) (string, time.Duration, error) {
 	var serverNonce string
+
+	// net/http may read its context after the call answered; see package outbound.
+	ctx, stop := outbound.Context(ctx)
+	defer stop()
 
 	for attempt := 0; attempt < 2; attempt++ {
 		proof, err := dpop.GenerateProof(c.dpopKey, http.MethodPost, c.tokenURL, "", serverNonce)
