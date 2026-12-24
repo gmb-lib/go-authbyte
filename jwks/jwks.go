@@ -30,6 +30,12 @@ import (
 // refresh.
 var ErrUnknownKey = errors.New("jwks: no key for kid")
 
+// ErrKeySetUnavailable is returned when a key is not in the cache and the key
+// set could not be refreshed: the fetch failed, or the last one did and the next
+// is still waiting. Whether the issuer publishes the key is then not known, so
+// it is not ErrUnknownKey.
+var ErrKeySetUnavailable = errors.New("jwks: the key set could not be refreshed")
+
 // DefaultMinRefreshInterval bounds how often an unknown kid may cause a fetch.
 // Without it, tokens carrying made-up kids would let any caller drive traffic at
 // the issuer; with it, an unrecognised kid costs at most one fetch per interval
@@ -48,6 +54,7 @@ type Client struct {
 	keys        map[string]crypto.PublicKey
 	fetchedAt   time.Time
 	lastAttempt time.Time
+	lastErr     error // why the last attempt failed; nil after one that did not
 }
 
 // Option configures a Client.
@@ -142,14 +149,32 @@ func (c *Client) refresh(ctx context.Context, seenAt time.Time) error {
 	}
 
 	// Rate limit on ATTEMPTS, not successes: a failing issuer must not be
-	// hammered either. Returning nil leaves the caller to report the kid as
-	// unknown from the cache it already has.
+	// hammered either. After a fetch that worked, returning nil leaves the caller
+	// to report the kid as unknown from the cache it already has; after one that
+	// failed, the cache cannot say so.
 	now := c.now()
 	if !c.lastAttempt.IsZero() && now.Sub(c.lastAttempt) < c.minInterval {
+		if c.lastErr != nil {
+			// Not wrapped: that error was another caller's, and may be its own
+			// cancellation.
+			return fmt.Errorf("%w: the next fetch waits, the last one failed: %s", ErrKeySetUnavailable, c.lastErr.Error())
+		}
+
 		return nil
 	}
 	c.lastAttempt = now
 
+	c.lastErr = c.fetch(ctx)
+	if c.lastErr != nil {
+		return fmt.Errorf("%w: %w", ErrKeySetUnavailable, c.lastErr)
+	}
+
+	return nil
+}
+
+// fetch asks the issuer for the key set and replaces the cache with it. The
+// caller holds the lock.
+func (c *Client) fetch(ctx context.Context) error {
 	// net/http may read its context after the call answered; see package outbound.
 	ctx, stop := outbound.Context(ctx)
 	defer stop()

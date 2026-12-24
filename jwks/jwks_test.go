@@ -197,8 +197,8 @@ func TestKey_FailingIssuerIsThrottledAndSurfaced(t *testing.T) {
 	c := New(srv.URL, time.Hour, WithMinRefreshInterval(30*time.Second))
 	c.now = func() time.Time { return now }
 
-	if _, err := c.Key(context.Background(), "kid-1"); err == nil {
-		t.Fatal("a failing issuer must surface an error, not a silent miss")
+	if _, err := c.Key(context.Background(), "kid-1"); !errors.Is(err, ErrKeySetUnavailable) {
+		t.Fatalf("a failing issuer must surface an error, not a silent miss, got %v", err)
 	}
 
 	if got := ks.hits.Load(); got != 1 {
@@ -207,8 +207,8 @@ func TestKey_FailingIssuerIsThrottledAndSurfaced(t *testing.T) {
 
 	now = now.Add(5 * time.Second)
 
-	if _, err := c.Key(context.Background(), "kid-1"); !errors.Is(err, ErrUnknownKey) {
-		t.Fatalf("throttled retry reports the kid as unknown, got %v", err)
+	if _, err := c.Key(context.Background(), "kid-1"); !errors.Is(err, ErrKeySetUnavailable) {
+		t.Fatalf("a throttled retry reports the key set as unavailable, got %v", err)
 	}
 
 	if got := ks.hits.Load(); got != 1 {

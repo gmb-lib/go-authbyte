@@ -65,12 +65,17 @@ func (r *router) get(ctx *azugo.Context) {
 }
 ```
 
+**Only access tokens pass.** The header's `typ` must be `at+jwt` or `application/at+jwt`, without regard to letter
+case [RFC 9068 §4], so an ID token signed with the same key is refused.
+
 **When the gate refuses**, the caller gets an undifferentiated `401` — it is never told which check
 failed, because that would let it walk a bad token toward acceptance one guess at a time. The service
 itself is told: each refusal logs `refused a request at the auth gate` at `warn` with a `reason` and
 the underlying error, so an expired service token, a wrong audience and a replayed proof are
 distinguishable in your own logs. A missing or stale DPoP nonce is not a refusal — it is answered
-`401` with a fresh `DPoP-Nonce`, which the outbound client below retries transparently.
+`401` with a fresh `DPoP-Nonce`, which the outbound client below retries transparently. When the signing keys
+cannot be fetched and the token's key is not cached, the token is not judged: the answer is `503`, and
+`jwks.Client.Key` returns an error matching `jwks.ErrKeySetUnavailable`, not `jwks.ErrUnknownKey`.
 
 **The address the proof is compared with.** The scheme is the connection's (TLS or not) and the host is the request's own (its `Host` header, or the host of an absolute-form request line), which is the
 caller's own choice, or the first value of
