@@ -206,6 +206,32 @@ func TestAChangedRoleReplacesTheCopy(t *testing.T) {
 	qt.Check(t, qt.HasLen(st.copies["t1"].Roles[0].Keys, 0))
 }
 
+// The assistants reach the store as the register answered them: unknown (nil)
+// and none (empty) stay apart.
+func TestSyncHandsTheAssistantsToTheStore(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		assistants []Assistant
+	}{
+		{"unknown", nil},
+		{"none", []Assistant{}},
+		{"one", []Assistant{{Key: "svc:assistant-01J00000000000000000000001", RoleIDs: []string{"r1"}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &clock{t: time.Date(2026, 9, 28, 10, 0, 0, 0, time.UTC)}
+			d := roles(`"v1"`)
+			d.Assistants = tc.assistants
+			st := newStore("t1")
+			k := keeper(t, &fakeSource{defs: map[string]Definitions{"t1": d}}, st, c)
+
+			qt.Assert(t, qt.IsNil(k.Sync(context.Background(), "t1")))
+
+			qt.Check(t, qt.DeepEquals(st.copies["t1"].Assistants, tc.assistants))
+			qt.Check(t, qt.Equals(st.copies["t1"].Assistants == nil, tc.assistants == nil))
+		})
+	}
+}
+
 func TestCountsAreReportedWhenTheyChange(t *testing.T) {
 	c := &clock{t: time.Date(2026, 9, 28, 10, 0, 0, 0, time.UTC)}
 	src := &fakeSource{defs: map[string]Definitions{"t1": roles(`"v1"`)}}

@@ -75,10 +75,28 @@ type Role struct {
 	Keys        []string          `json:"keys"`
 }
 
-// Definitions is a tenant's roles and the version the register answered them at.
+// Assistant is a named machine member of the tenant through which one person
+// works from an AI app. Its Key is `svc:assistant-<ULID>`.
+//
+// RoleIDs are the tenant's roles the assistant holds now, across the tenant. It
+// is never nil: an assistant with no roles has an empty list. A role id may name
+// a role that is not among [Definitions.Roles]; it then carries nothing.
+type Assistant struct {
+	Key     string   `json:"key"`
+	RoleIDs []string `json:"roleIds"`
+}
+
+// Definitions is a tenant's roles and assistants, and the version the register
+// answered them at.
+//
+// Assistants distinguishes nil from empty. Nil means the register does not say:
+// it predates assistants. An empty, non-nil list means the tenant has none. A
+// service that must know an assistant's roles must tell the two apart, and
+// refuse while it does not know.
 type Definitions struct {
-	Version string
-	Roles   []Role
+	Version    string
+	Roles      []Role
+	Assistants []Assistant
 }
 
 // Keys is what a placement holds: the keys of its role, as last copied.
@@ -105,11 +123,15 @@ type Store interface {
 	// Tenants answers every tenant the service holds a copy or a placement for.
 	Tenants(ctx context.Context) ([]string, error)
 	// Version answers the version of the tenant's copy, empty when it has none.
+	// A store that needs the assistants' roles and holds a copy without them
+	// answers empty too, so the whole answer is read again rather than answered
+	// as unchanged.
 	Version(ctx context.Context, tenant string) (string, error)
 	// Replace makes d the tenant's copy, confirmed at the time given, and
 	// rewrites the keys beside every placement of a role that changed — a
-	// placement of a role no longer in d keeps nothing. It must be one
-	// transaction: a check must never see the new copy beside old keys.
+	// placement of a role no longer in d keeps nothing. The copy includes d's
+	// assistants. It must be one transaction: a check must never see the new
+	// copy beside old keys.
 	Replace(ctx context.Context, tenant string, d Definitions, at time.Time) error
 	// Confirm records that the tenant's copy was found current at the time given.
 	Confirm(ctx context.Context, tenant string, at time.Time) error

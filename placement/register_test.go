@@ -164,6 +164,76 @@ func TestDefinitionsWithMalformedLabelsAreRefused(t *testing.T) {
 	}
 }
 
+// answered is a register that answers one body of roles and assistants.
+func answered(body string) *fakeDoer {
+	return &fakeDoer{res: &authclient.BackgroundResponse{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Etag": {`"v1"`}},
+		Body:       []byte(body),
+	}}
+}
+
+// The tenant's assistants are copied with the roles each holds, in the
+// register's order; a role id that no role answers is kept as it is.
+func TestDefinitionsCopyTheAssistants(t *testing.T) {
+	d := answered(`{"tenantId":"t1","roles":[{"id":"r1","name":"Lead","permissions":[]}],"assistants":[` +
+		`{"key":"svc:assistant-01J00000000000000000000002","roleIds":["r1","unlisted"]},` +
+		`{"key":"svc:assistant-01J00000000000000000000001","roleIds":["r1"]}]}`)
+
+	got, _, err := register(t, d).Definitions(context.Background(), "t1", "")
+
+	qt.Assert(t, qt.IsNil(err))
+	qt.Check(t, qt.DeepEquals(got.Assistants, []Assistant{
+		{Key: "svc:assistant-01J00000000000000000000002", RoleIDs: []string{"r1", "unlisted"}},
+		{Key: "svc:assistant-01J00000000000000000000001", RoleIDs: []string{"r1"}},
+	}))
+}
+
+// A register that does not say which assistants the tenant has leaves the list
+// nil, so a service can tell that from a tenant that has none.
+func TestDefinitionsWithoutAssistantsLeaveThemUnknown(t *testing.T) {
+	for _, body := range []string{`{"roles":[]}`, `{"roles":[],"assistants":null}`} {
+		got, _, err := register(t, answered(body)).Definitions(context.Background(), "t1", "")
+
+		qt.Assert(t, qt.IsNil(err))
+		qt.Check(t, qt.IsNil(got.Assistants), qt.Commentf("body %s", body))
+	}
+}
+
+func TestDefinitionsWithNoAssistantsSayThereAreNone(t *testing.T) {
+	got, _, err := register(t, answered(`{"roles":[],"assistants":[]}`)).Definitions(context.Background(), "t1", "")
+
+	qt.Assert(t, qt.IsNil(err))
+	qt.Check(t, qt.IsNotNil(got.Assistants))
+	qt.Check(t, qt.HasLen(got.Assistants, 0))
+}
+
+func TestDefinitionsCopyAnAssistantWithoutRolesAsAnEmptyList(t *testing.T) {
+	for _, member := range []string{`,"roleIds":[]`, `,"roleIds":null`, ``} {
+		d := answered(`{"roles":[],"assistants":[{"key":"svc:assistant-01J00000000000000000000001"` + member + `}]}`)
+
+		got, _, err := register(t, d).Definitions(context.Background(), "t1", "")
+
+		qt.Assert(t, qt.IsNil(err))
+		qt.Assert(t, qt.HasLen(got.Assistants, 1))
+		qt.Check(t, qt.IsNotNil(got.Assistants[0].RoleIDs), qt.Commentf("member %q", member))
+		qt.Check(t, qt.HasLen(got.Assistants[0].RoleIDs, 0), qt.Commentf("member %q", member))
+	}
+}
+
+// An assistant with no key refuses the whole answer, and nothing of it is
+// handed on: the copy the service holds stays as it was.
+func TestDefinitionsWithAnAssistantWithoutAKeyAreRefused(t *testing.T) {
+	d := answered(`{"roles":[{"id":"r1","name":"Lead"}],"assistants":[` +
+		`{"key":"svc:assistant-01J00000000000000000000001","roleIds":["r1"]},{"roleIds":["r1"]}]}`)
+
+	got, changed, err := register(t, d).Definitions(context.Background(), "t1", "")
+
+	qt.Check(t, qt.ErrorMatches(err, `.*an assistant with no key`))
+	qt.Check(t, qt.IsFalse(changed))
+	qt.Check(t, qt.DeepEquals(got, Definitions{}))
+}
+
 func TestDefinitionsSendTheVersionHeldAndReadA304AsUnchanged(t *testing.T) {
 	d := &fakeDoer{res: &authclient.BackgroundResponse{StatusCode: http.StatusNotModified}}
 

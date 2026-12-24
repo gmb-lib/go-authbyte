@@ -3,8 +3,8 @@ module github.com/gmb-lib/go-authbyte
 go 1.27.5
 
 require (
-	azugo.io/azugo v0.53.0
-	azugo.io/core v0.52.2
+	azugo.io/azugo v0.53.2
+	azugo.io/core v0.52.3
 	github.com/gmb-lib/go-platform-kit v1.16.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-quicktest/qt v1.102.0
@@ -12,7 +12,7 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
-	github.com/valyala/fasthttp v1.83.0
+	github.com/valyala/fasthttp v1.84.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
 	go.uber.org/zap v1.28.0
 	golang.org/x/crypto v0.62.0
@@ -20,7 +20,7 @@ require (
 
 require (
 	github.com/VictoriaMetrics/metrics v1.45.1 // indirect
-	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
+	github.com/cenkalti/backoff/v7 v7.1.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dgraph-io/ristretto/v2 v2.4.2 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
@@ -39,7 +39,7 @@ require (
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/kr/text v0.2.0 // indirect
-	github.com/lafriks/http2 v0.6.1 // indirect
+	github.com/lafriks/http2 v0.7.0 // indirect
 	github.com/lafriks/pkcs8 v1.2.4 // indirect
 	github.com/leodido/go-urn v1.5.0 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
