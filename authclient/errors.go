@@ -3,6 +3,8 @@ package authclient
 import (
 	"fmt"
 
+	"github.com/gmb-lib/go-authbyte/jwks"
+
 	corehttp "azugo.io/core/http"
 	"github.com/valyala/fasthttp"
 )
@@ -102,9 +104,25 @@ var (
 	errUnauthorized = corehttp.UnauthorizedError{}
 	// errInvalidDPoP is a 401 with error="invalid_dpop_proof".
 	errInvalidDPoP = dpopError{code: "invalid_dpop_proof"}
+	// errKeySetUnavailable is a 503: the token was not judged either way.
+	errKeySetUnavailable = keySetUnavailableError{}
 )
 
-// refusal pairs the 401 the caller gets with the reason this service refused.
+// keySetUnavailableError is the answer to a request whose token could not be
+// checked because the issuer's keys could not be fetched: 503, the fault being
+// upstream [RFC 9110 §15.6.4].
+type keySetUnavailableError struct{}
+
+func (keySetUnavailableError) Error() string { return "the token could not be checked" }
+
+// StatusCode implements the response status interface.
+func (keySetUnavailableError) StatusCode() int { return fasthttp.StatusServiceUnavailable }
+
+// Unwrap lets a caller recognise the cause with errors.Is.
+func (keySetUnavailableError) Unwrap() error { return jwks.ErrKeySetUnavailable }
+
+// refusal pairs the answer the caller gets, a 401 or the 503 above, with the
+// reason this service refused.
 //
 // The wire answer must not say which check failed — telling a caller whether it
 // was the signature, the audience or the clock hands an attacker half the answer

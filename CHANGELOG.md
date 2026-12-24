@@ -4,6 +4,26 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.55.0
+
+**The inbound check takes only tokens typed as access tokens, and a key set that cannot be fetched is no longer
+answered as a bad token.** For a service whose tokens come from an authorization server that types them `at+jwt`, no
+code has to change.
+
+### Fixed
+
+- **`Authenticate` and `TryAuthenticate` accepted a token of any type**, an ID token among them if its audience
+  matched. They now require the header's `typ` to be `at+jwt` or `application/at+jwt`, without regard to letter case
+  [RFC 9068 §4]; anything else, `JWT` and no `typ` included, gets the same `401` as a bad signature, and the service
+  logs the reason. **What to check:** that your authorization server types its access tokens so, and that tests or
+  stand-in issuers which mint their own tokens for this gate set the header.
+- **A failed fetch of the signing keys read as an unknown key id**, at the gate as a `401` and, while the next fetch
+  waited, from `jwks.Client.Key` as `ErrUnknownKey`. `Key` now answers the new `jwks.ErrKeySetUnavailable` in both
+  cases, and the gate answers `503`. The request is refused as before. **What a caller sees:** `errors.Is(err,
+  jwks.ErrUnknownKey)` no longer matches while the set cannot be refreshed; a service that treats an outage apart
+  matches `jwks.ErrKeySetUnavailable`. During an outage a token naming a key that is not cached gets `503`, a made-up
+  key id too, since which keys are published is not known then.
+
 ## v0.54.0
 
 **Calls made with a request's own context no longer keep reading it after the request ended.** `net/http` can go on

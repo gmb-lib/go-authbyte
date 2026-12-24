@@ -383,6 +383,7 @@ func signBodyTestToken(t *testing.T, key *ecdsa.PrivateKey, issuer, jkt string) 
 		Confirmation: &claims.Confirmation{JKT: jkt},
 	})
 	tok.Header["kid"] = "k1"
+	tok.Header["typ"] = "at+jwt"
 
 	signed, err := tok.SignedString(key)
 	qt.Assert(t, qt.IsNil(err))

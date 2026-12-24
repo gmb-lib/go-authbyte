@@ -52,6 +52,7 @@ func (s *issuerStub) mint(t *testing.T, audiences ...string) string {
 		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute)),
 	}})
 	tok.Header["kid"] = "k1"
+	tok.Header["typ"] = "at+jwt"
 
 	signed, err := tok.SignedString(s.key)
 	qt.Assert(t, qt.IsNil(err))

@@ -3,6 +3,7 @@ package authclient
 import (
 	"context"
 	"crypto/ecdsa"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -264,10 +265,20 @@ func (c *Client) parseToken(ctx context.Context, tokenStr string) (*claims.Claim
 	var cl claims.Claims
 
 	_, err := parser.ParseWithClaims(tokenStr, &cl, func(t *jwt.Token) (any, error) {
+		// The issuer signs ID tokens with the same key, so the type is what
+		// tells an access token from one [RFC 9068 §4].
+		if typ, _ := t.Header["typ"].(string); !isAccessTokenType(typ) {
+			return nil, fmt.Errorf("the token is typed %q, not as an access token", typ)
+		}
+
 		kid, _ := t.Header["kid"].(string)
 
 		return c.jwks.Key(ctx, kid)
 	})
+	if errors.Is(err, jwks.ErrKeySetUnavailable) {
+		// The token was not judged: the fault is upstream, not the caller's.
+		return nil, refuse(errKeySetUnavailable, "the key set could not be refreshed", err)
+	}
 	if err != nil {
 		// The JWT error says which check failed — expiry, audience, issuer,
 		// signature, an unknown key id — and it was previously discarded, so an
@@ -276,6 +287,13 @@ func (c *Client) parseToken(ctx context.Context, tokenStr string) (*claims.Claim
 	}
 
 	return &cl, nil
+}
+
+// isAccessTokenType reports whether a header's typ names an access token, in
+// either of its two forms; a media type is compared without letter case
+// [RFC 9068 §4].
+func isAccessTokenType(typ string) bool {
+	return strings.EqualFold(typ, "at+jwt") || strings.EqualFold(typ, "application/at+jwt")
 }
 
 // requestURL reconstructs the absolute request URL for DPoP htu matching,
