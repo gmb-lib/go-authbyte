@@ -4,6 +4,18 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.56.0
+
+**A call made with a token the caller holds can take its own time limit.** Additive: nothing that exists changes.
+
+### Added
+
+- **`authclient.DoWithTokenWithTimeout`**: `DoWithToken` with an overall timeout for the one call in place of the
+  client's 15 seconds, as `DoServiceWithTimeout` is for `DoService`. The timeout covers the whole call, the request
+  repeated after a nonce challenge included; an earlier deadline of the context still holds, and a timeout of zero or
+  less is refused before anything is sent. **Who needs it:** a service that passes `DoWithToken` a context with a
+  longer deadline and expects it to hold. It never did: the client's own ceiling ended the call after 15 seconds.
+
 ## v0.55.0
 
 **The inbound check takes only tokens typed as access tokens, and a key set that cannot be fetched is no longer

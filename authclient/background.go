@@ -127,6 +127,26 @@ func (c *Client) DoWithToken(ctx context.Context, nonceKey, token, method, fullU
 	return c.doBackground(ctx, nonceKey, token, method, fullURL, reqHeader, body)
 }
 
+// DoWithTokenWithTimeout is DoWithToken with a per-call overall timeout replacing
+// the client's default, for a call that legitimately outlasts it — the counterpart
+// of DoServiceWithTimeout for a token the caller holds. The timeout covers the
+// whole call: the first request, the one repeated after a nonce challenge, and
+// reading the answer. An earlier deadline of ctx still holds. A timeout of zero or
+// less is refused before anything is sent, as an empty token is.
+func (c *Client) DoWithTokenWithTimeout(ctx context.Context, timeout time.Duration, nonceKey, token, method, fullURL string, reqHeader http.Header, body []byte) (*BackgroundResponse, error) {
+	if strings.TrimSpace(token) == "" {
+		return nil, fmt.Errorf("auth-client: %s %s: the token is empty", strings.ToUpper(method), fullURL)
+	}
+	if timeout <= 0 {
+		return nil, fmt.Errorf("auth-client: %s %s: a timeout of %s", strings.ToUpper(method), fullURL, timeout)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	return c.doBackgroundWith(ctx, c.httpcNoTimeout, nonceKey, token, method, fullURL, reqHeader, body)
+}
+
 // doBackground issues the request with the given token through the client's own
 // net/http transport (not the framework request client), attaching a fresh DPoP
 // proof and retrying once on a resource DPoP-Nonce challenge. nonceKey scopes
@@ -136,7 +156,7 @@ func (c *Client) doBackground(ctx context.Context, nonceKey, token, method, full
 }
 
 // BufferedBodyLimit is the most of an answer's body the buffered calls (DoService
-// and its forms, DoWithToken) hold in memory: 16 MiB. An answer longer than this
+// and its forms, DoWithToken and its form) hold in memory: 16 MiB. An answer longer than this
 // is refused with *ResponseTooLargeError, never cut short. File bytes go through
 // the streamed calls (DoServiceStream and its forms), which hold none of the body.
 const BufferedBodyLimit int64 = 1 << 24
