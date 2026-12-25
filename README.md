@@ -165,7 +165,9 @@ legitimately outlast it — e.g. a long-term-archival document validation, where
 the upstream work alone can take tens of seconds — use the per-call variants
 `DoServiceWithTimeout` / `DoServiceOnBehalfWithTimeout`: the token acquisition
 still runs under the default (it must be fast), and only the resource call runs
-under the caller's ceiling.
+under the caller's ceiling. For a token the caller holds the variant is
+`DoWithTokenWithTimeout`: one ceiling over the whole call, the request repeated
+after a nonce challenge included. A ceiling of zero or less is refused.
 
 **A buffered call holds at most 16 MiB of an answer** (`BufferedBodyLimit`). A
 longer answer is `*ResponseTooLargeError`, and a body that cannot be read to the
