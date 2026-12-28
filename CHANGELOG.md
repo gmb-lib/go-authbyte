@@ -4,6 +4,20 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.57.0
+
+**A service can name itself in the reader's language.** Additive: a service that sets no labels sends the same
+document as before.
+
+### Added
+
+- **`permissions.Set.SetLabels`**: the service's name per language tag, such as `{"lv": "Atskaites"}`, with the same
+  shape checks as a permission's `Labels`. The service's entry in the declaration and in the configuration section gets
+  `labels`, left out when there are none; `displayName` stands for a language with no label.
+- **Before you set labels: update the membership register's database first.** A register whose database is older than
+  the one that knows this member refuses the whole declaration of a service that sends it, its permissions and levels
+  included, not only the labels. The same holds for a configuration section applied by hand.
+
 ## v0.56.0
 
 **A call made with a token the caller holds can take its own time limit.** Additive: nothing that exists changes.

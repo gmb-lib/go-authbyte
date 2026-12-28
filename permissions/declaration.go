@@ -77,16 +77,18 @@ func (s *Set) Levels() []Rung {
 
 // Declaration renders the document that declares one or more Sets to the
 // membership register: one service entry per Set, in the order given, each with
-// its key, display name, its levels (left out when the Set has none) and its
+// its key, display name, the labels of that name (left out when the Set has
+// none, see [Set.SetLabels]), its levels (left out when the Set has none) and its
 // permissions (an empty list for a Set that declares none). The same Sets always
 // render the same bytes. Two Sets under one service key are an error, since the
 // register would take the second for a repeat of the first.
 func Declaration(sets ...*Set) ([]byte, error) {
 	type service struct {
-		Key         string       `json:"key"`
-		DisplayName string       `json:"displayName"`
-		Roles       []Rung       `json:"roles,omitempty"`
-		Permissions []Permission `json:"permissions"`
+		Key         string            `json:"key"`
+		DisplayName string            `json:"displayName"`
+		Labels      map[string]string `json:"labels,omitempty"`
+		Roles       []Rung            `json:"roles,omitempty"`
+		Permissions []Permission      `json:"permissions"`
 	}
 	doc := struct {
 		Services []service `json:"services"`
@@ -101,7 +103,7 @@ func Declaration(sets ...*Set) ([]byte, error) {
 		}
 		seen[s.service] = true
 		doc.Services = append(doc.Services, service{
-			Key: s.service, DisplayName: s.displayName, Roles: s.Levels(), Permissions: s.List(),
+			Key: s.service, DisplayName: s.displayName, Labels: s.labels, Roles: s.Levels(), Permissions: s.List(),
 		})
 	}
 	// encoding/json writes a map's keys in sorted order, so the same lists always

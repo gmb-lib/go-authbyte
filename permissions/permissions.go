@@ -22,6 +22,7 @@ package permissions
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 )
@@ -146,6 +147,7 @@ const (
 type Set struct {
 	service     string
 	displayName string
+	labels      map[string]string
 	list        []Permission
 	index       map[string]int
 	levels      []Rung
@@ -231,7 +233,13 @@ func check(service string, p Permission) error {
 		}
 		seen[seed] = true
 	}
-	for lang, label := range p.Labels {
+	return checkLabels(name, p.Labels)
+}
+
+// checkLabels holds the labels of name, per language tag, to the shape the
+// register accepts.
+func checkLabels(name string, labels map[string]string) error {
+	for lang, label := range labels {
 		if !languageShape.MatchString(lang) {
 			return fmt.Errorf("permissions: %s: %q is not a language tag such as \"lv\"", name, lang)
 		}
@@ -239,6 +247,27 @@ func check(service string, p Permission) error {
 			return fmt.Errorf("permissions: %s: the %s label must be text with no surrounding space", name, lang)
 		}
 	}
+
+	return nil
+}
+
+// SetLabels names the service per language tag, such as {"lv": "Atskaites"}, for
+// a reader of that language: the declaration's entry of the service carries the
+// labels, and the display name stands for a language with none. The tags and the
+// labels have the shape of a permission's [Permission.Labels]. A call replaces
+// the labels of an earlier one, and an empty map takes them away; a call that
+// returns an error changes nothing.
+//
+// A membership register that does not know labels on a service refuses the whole
+// declaration that carries them.
+//
+// Call it where the Set is built, when the package loads: a Set is not safe to
+// change while it is being read from other goroutines.
+func (s *Set) SetLabels(labels map[string]string) error {
+	if err := checkLabels("service "+s.service, labels); err != nil {
+		return err
+	}
+	s.labels = maps.Clone(labels)
 
 	return nil
 }

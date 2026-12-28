@@ -492,6 +492,10 @@ v1.Get("/config", gate.Member(permissions.Levels("projects", "read"), r.configGe
   name, one lower-case word each, an optional one-sentence description). A
   level named twice is an error. A Set with levels renders them as `roles` in its
   section; a Set with none renders exactly what it always did.
+- **The service's name in other languages**: `Set.SetLabels(map[string]string{"lv": "Atskaites"})`
+  gives the service's entry `labels`, shaped as a permission's `Labels`; the display name stands for
+  a language with none, and a Set without labels renders no such member. A register that does not
+  know labels on a service refuses the whole declaration that carries them.
 - **One document for several Sets**: `permissions.Declaration(a, b)` renders one
   service entry per Set, in the order given, the same bytes every time, and
   refuses two Sets under one key; `permissions.ServiceKeys(a, b)` answers the keys.
