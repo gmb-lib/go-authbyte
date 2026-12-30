@@ -95,9 +95,9 @@ func TestKey_AWaiterOnAFailingFetchIsToldTheSame(t *testing.T) {
 	}
 }
 
-// A fetch one caller cut short holds the next one back too. The others are told
-// the set could not be refreshed, and not that the cancellation was theirs.
-func TestKey_AFetchCutShortIsNotAnUnknownKeyForTheNextCaller(t *testing.T) {
+// A caller that cancels is told the set could not be refreshed. The fetch it
+// started is not cut short, so the next caller gets the key from it.
+func TestKey_ACancelledCallerDoesNotHoldBackTheNext(t *testing.T) {
 	t.Parallel()
 
 	ks := newKeySet(t, "kid-1")
@@ -112,8 +112,11 @@ func TestKey_AFetchCutShortIsNotAnUnknownKeyForTheNextCaller(t *testing.T) {
 		t.Fatalf("the caller that cancelled: got %v", err)
 	}
 
-	_, err := c.Key(context.Background(), "kid-1")
-	if !errors.Is(err, ErrKeySetUnavailable) || errors.Is(err, context.Canceled) || errors.Is(err, ErrUnknownKey) {
+	if _, err := c.Key(context.Background(), "kid-1"); err != nil {
 		t.Fatalf("the next caller: got %v", err)
+	}
+
+	if got := ks.hits.Load(); got != 1 {
+		t.Fatalf("expected 1 fetch, got %d", got)
 	}
 }

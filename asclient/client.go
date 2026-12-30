@@ -32,7 +32,11 @@ import (
 
 // DefaultTimeout bounds each call to the Auth Service when a caller supplies no
 // HTTP client of its own.
+// The fetch of its signing keys ends after 10 seconds, with either client.
 const DefaultTimeout = 30 * time.Second
+
+// maxAnswer is the most of an answer of the Auth Service that is read.
+const maxAnswer = 8 << 20
 
 // Client is a confidential back-end client of the Auth Service. The browser-facing
 // authorization redirect uses the public address; the server-side token, identity
@@ -363,18 +367,21 @@ func (c *Client) dpopDo(ctx context.Context, key *ecdsa.PrivateKey, method, path
 		if err != nil {
 			return nil, 0, err
 		}
-		respBody, readErr := io.ReadAll(resp.Body)
+		// One byte past the limit tells an answer of exactly the limit from a
+		// longer one, which is refused and never cut short.
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, 0, readErr
 		}
+		if len(respBody) > maxAnswer {
+			return nil, 0, fmt.Errorf("asclient: the answer is longer than %d bytes", maxAnswer)
+		}
 
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			if n := resp.Header.Get("DPoP-Nonce"); n != "" {
-				nonce = n
+		if n := resp.Header.Get("DPoP-Nonce"); attempt == 0 && outbound.AsksForNonce(resp.StatusCode, n, respBody) {
+			nonce = n
 
-				continue
-			}
+			continue
 		}
 
 		return respBody, resp.StatusCode, nil

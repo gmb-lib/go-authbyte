@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -256,15 +257,18 @@ func (c *Client) postTokenForm(ctx context.Context, form url.Values) (string, ti
 			return "", 0, fmt.Errorf("auth-client: token request failed: %w", err)
 		}
 
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
 
-		if resp.StatusCode == http.StatusUnauthorized {
-			if n := resp.Header.Get(headerDPoPNonce); n != "" && attempt == 0 {
-				serverNonce = n
+		// An answer that did not arrive whole is none, whatever its status said.
+		if err != nil {
+			return "", 0, fmt.Errorf("auth-client: token request failed: reading the answer: %w", err)
+		}
 
-				continue
-			}
+		if n := resp.Header.Get(headerDPoPNonce); attempt == 0 && outbound.AsksForNonce(resp.StatusCode, n, body) {
+			serverNonce = n
+
+			continue
 		}
 
 		// The service answered, and what it answered is a decision about this
@@ -288,17 +292,25 @@ func (c *Client) postTokenForm(ctx context.Context, form url.Values) (string, ti
 // GetJSON performs a DPoP-bound, service-token-authenticated GET to fullURL on
 // behalf of this service, unmarshalling a JSON response into v. The DPoP-Nonce
 // challenge from the target resource is handled transparently.
+//
+// The whole call, the token and both attempts, ends after 15 seconds, or at
+// ctx's own deadline when that is sooner, with an error that answers to
+// context.DeadlineExceeded. So do PostJSON and the on-behalf forms. A call that
+// needs longer is made with DoServiceWithTimeout or one of its forms.
 func (c *Client) GetJSON(ctx *azugo.Context, audience, scope, fullURL string, v any) error {
 	if err := checkPathKept(fullURL); err != nil {
 		return err
 	}
 
-	token, err := c.AcquireServiceToken(ctx, audience, scope)
+	bounded, cancel := context.WithTimeout(ctx, c.callTimeout)
+	defer cancel()
+
+	token, err := c.AcquireServiceToken(bounded, audience, scope)
 	if err != nil {
 		return err
 	}
 
-	body, err := c.doWithDPoP(ctx, audience, token, http.MethodGet, fullURL, nil)
+	body, err := c.doWithDPoP(ctx, bounded, audience, token, http.MethodGet, fullURL, nil)
 	if err != nil {
 		return err
 	}
@@ -322,12 +334,15 @@ func (c *Client) PostJSON(ctx *azugo.Context, audience, scope, fullURL string, i
 		return err
 	}
 
-	token, err := c.AcquireServiceToken(ctx, audience, scope)
+	bounded, cancel := context.WithTimeout(ctx, c.callTimeout)
+	defer cancel()
+
+	token, err := c.AcquireServiceToken(bounded, audience, scope)
 	if err != nil {
 		return err
 	}
 
-	body, err := c.doWithDPoP(ctx, audience, token, http.MethodPost, fullURL, reqBody)
+	body, err := c.doWithDPoP(ctx, bounded, audience, token, http.MethodPost, fullURL, reqBody)
 	if err != nil {
 		return err
 	}
@@ -347,12 +362,15 @@ func (c *Client) GetJSONOnBehalf(ctx *azugo.Context, audience, scope, subjectSub
 		return err
 	}
 
-	tok, err := c.AcquireDelegatedToken(ctx, audience, scope, subjectSub, subjectToken)
+	bounded, cancel := context.WithTimeout(ctx, c.callTimeout)
+	defer cancel()
+
+	tok, err := c.AcquireDelegatedToken(bounded, audience, scope, subjectSub, subjectToken)
 	if err != nil {
 		return err
 	}
 
-	body, err := c.doWithDPoP(ctx, audience, tok, http.MethodGet, fullURL, nil)
+	body, err := c.doWithDPoP(ctx, bounded, audience, tok, http.MethodGet, fullURL, nil)
 	if err != nil {
 		return err
 	}
@@ -376,12 +394,15 @@ func (c *Client) PostJSONOnBehalf(ctx *azugo.Context, audience, scope, subjectSu
 		return err
 	}
 
-	tok, err := c.AcquireDelegatedToken(ctx, audience, scope, subjectSub, subjectToken)
+	bounded, cancel := context.WithTimeout(ctx, c.callTimeout)
+	defer cancel()
+
+	tok, err := c.AcquireDelegatedToken(bounded, audience, scope, subjectSub, subjectToken)
 	if err != nil {
 		return err
 	}
 
-	body, err := c.doWithDPoP(ctx, audience, tok, http.MethodPost, fullURL, reqBody)
+	body, err := c.doWithDPoP(ctx, bounded, audience, tok, http.MethodPost, fullURL, reqBody)
 	if err != nil {
 		return err
 	}
@@ -396,13 +417,17 @@ func (c *Client) PostJSONOnBehalf(ctx *azugo.Context, audience, scope, subjectSu
 // doWithDPoP issues the request through the framework HTTP client (preserving
 // tracing/deadlines), attaching the given token and a fresh DPoP proof, and
 // retries once on a resource DPoP-Nonce challenge. nonceKey scopes the cached
-// resource nonce (the target audience).
-func (c *Client) doWithDPoP(ctx *azugo.Context, nonceKey, token, method, fullURL string, body []byte) ([]byte, error) {
+// resource nonce (the target audience). bounded is ctx with the deadline both
+// attempts share.
+func (c *Client) doWithDPoP(ctx *azugo.Context, bounded context.Context, nonceKey, token, method, fullURL string, body []byte) ([]byte, error) {
 	if err := checkPathKept(fullURL); err != nil {
 		return nil, err
 	}
 
-	hc := ctx.HTTPClient()
+	// A copy of the client for this call: the shared one is not changed. The
+	// client puts the deadline on the connection, so it ends an answer that
+	// trickles as well as one that never starts.
+	hc := ctx.HTTPClient().WithContext(bounded)
 	method = strings.ToUpper(method)
 
 	for attempt := 0; attempt < 2; attempt++ {
@@ -439,14 +464,33 @@ func (c *Client) doWithDPoP(ctx *azugo.Context, nonceKey, token, method, fullURL
 
 		status := resp.StatusCode()
 		challengeNonce := string(resp.Header.Peek(headerDPoPNonce))
-		respBody, _ := resp.BodyUncompressed()
-		out := append([]byte(nil), respBody...)
+
+		// A client set to stream answers leaves the body to be read here. Read
+		// by BodyUncompressed, a failed read would pass for the body.
+		if derr == nil && resp.IsBodyStream() {
+			var raw []byte
+
+			raw, derr = resp.ReadBody(math.MaxInt32)
+			resp.SetBodyRaw(raw)
+		}
+
+		var (
+			out     []byte
+			decoded error
+		)
+
+		if derr == nil {
+			var respBody []byte
+
+			respBody, decoded = decodedBody(resp.Response)
+			out = append(out, respBody...)
+		}
 
 		hc.ReleaseRequest(req)
 		hc.ReleaseResponse(resp)
 
 		if derr != nil {
-			return nil, derr
+			return nil, pastDeadline(bounded, method, fullURL, derr)
 		}
 
 		if status == http.StatusUnauthorized && challengeNonce != "" && attempt == 0 {
@@ -459,10 +503,39 @@ func (c *Client) doWithDPoP(ctx *azugo.Context, nonceKey, token, method, fullURL
 			return nil, fmt.Errorf("auth-client: %s %s returned %d", method, fullURL, status)
 		}
 
+		// Only now: a refusal is told by its status, whatever its body is like.
+		if decoded != nil {
+			return nil, fmt.Errorf("auth-client: %s %s: reading the answer: %w", method, fullURL, decoded)
+		}
+
 		return out, nil
 	}
 
 	return nil, fmt.Errorf("auth-client: %s %s failed after nonce retry", method, fullURL)
+}
+
+// decodedBody answers resp's body with its content coding undone. An empty body
+// has nothing to decode, whatever coding the answer names, and "identity" names
+// none [RFC 9110 §8.4.1].
+func decodedBody(resp *fasthttp.Response) ([]byte, error) {
+	body := resp.Body()
+	if len(body) == 0 || strings.EqualFold(string(resp.Header.ContentEncoding()), "identity") {
+		return body, nil
+	}
+
+	return resp.BodyUncompressed()
+}
+
+// pastDeadline says that a call failed on its time limit, whatever the client
+// reported: the connection's deadline can pass a moment before the context's,
+// and then the error is the connection's own.
+func pastDeadline(ctx context.Context, method, fullURL string, err error) error {
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Now().Before(deadline) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+
+	return fmt.Errorf("auth-client: %s %s: %w: %w", method, fullURL, context.DeadlineExceeded, err)
 }
 
 // errPathChanged is returned, before anything is sent, for an address whose path

@@ -85,7 +85,15 @@ func (c *Client) handle(ctx *azugo.Context) bool {
 	if res.needNonce {
 		c.discardRequestBody(ctx)
 
+		// The headers go on the answer before the error is rendered: the renderer
+		// writes its log line then, and can tell a challenge from a refusal only
+		// by what the answer already carries.
+		ctx.Header.SetAlways(headerDPoPNonce, res.nonceToSend)
+		ctx.Header.SetAlways(headerWWWAuth, `DPoP error="use_dpop_nonce"`)
 		ctx.Error(errUnauthorized)
+
+		// And again, for an error handler that builds the answer anew: without
+		// them the caller gets no nonce to repeat the request with.
 		ctx.Header.Set(headerDPoPNonce, res.nonceToSend)
 		ctx.Header.Set(headerWWWAuth, `DPoP error="use_dpop_nonce"`)
 

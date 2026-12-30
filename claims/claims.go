@@ -69,7 +69,9 @@ type ClaimReader interface {
 // ActingClient names the client that presented the token a request's user was
 // built from (ToUserClaims): on a token minted on behalf of its subject, the
 // service acting for them, the first of the `act` chain; on a service's own
-// token, that service; on a person's own token, nobody (""). A route that must
+// token, that service. A token without an `act` chain answers its `client_id`,
+// the client it was issued to: on a person's own token that is the app they signed
+// in with, not nobody. A token with neither answers "". A route that must
 // answer only certain clients, whoever they act for, checks this; the subject
 // says whom the request is for, this says who brought it.
 func ActingClient(u ClaimReader) string {

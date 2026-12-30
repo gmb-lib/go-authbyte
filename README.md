@@ -69,13 +69,19 @@ func (r *router) get(ctx *azugo.Context) {
 case [RFC 9068 §4], so an ID token signed with the same key is refused.
 
 **When the gate refuses**, the caller gets an undifferentiated `401` — it is never told which check
-failed, because that would let it walk a bad token toward acceptance one guess at a time. The service
+failed, because that would let it walk a bad token toward acceptance one guess at a time. A refused DPoP
+proof also answers with `WWW-Authenticate: DPoP error="invalid_dpop_proof"`, which names the proof as the
+part refused and no check of it. The service
 itself is told: each refusal logs `refused a request at the auth gate` at `warn` with a `reason` and
 the underlying error, so an expired service token, a wrong audience and a replayed proof are
 distinguishable in your own logs. A missing or stale DPoP nonce is not a refusal — it is answered
-`401` with a fresh `DPoP-Nonce`, which the outbound client below retries transparently. When the signing keys
+`401` with a fresh `DPoP-Nonce`, which the outbound client below retries transparently. Both headers of that
+challenge are on the answer before the error is rendered, so a renderer can log it apart from a refusal
+(go-platform-kit does, at debug, from `v1.17.0`). When the signing keys
 cannot be fetched and the token's key is not cached, the token is not judged: the answer is `503`, and
-`jwks.Client.Key` returns an error matching `jwks.ErrKeySetUnavailable`, not `jwks.ErrUnknownKey`.
+`jwks.Client.Key` returns an error matching `jwks.ErrKeySetUnavailable`, not `jwks.ErrUnknownKey`. One fetch
+serves every caller waiting for it and has a limit of 10 seconds, whatever HTTP client it was given; a caller
+that is cancelled or out of time stops waiting, and the fetch goes on.
 
 **The address the proof is compared with.** The scheme is the connection's (TLS or not) and the host is the request's own (its `Host` header, or the host of an absolute-form request line), which is the
 caller's own choice, or the first value of
@@ -102,7 +108,9 @@ the call returns an error.
 `act` claim names the service acting for them, nesting any service before it. The inbound gate copies that
 chain into the user's claims (`act`, the service presenting the token first), and `claims.ActingClient`
 names the client that presented it: the acting service on a delegated token, the service itself on its own
-token, nobody on a person's own. A route that only certain clients may reach, whoever they act for, checks it:
+token. A token without `act` names the client it was issued to, so a person's own token names the app they
+signed in with: list only clients that may pass either way. A route that only certain clients may reach,
+whoever they act for, checks it:
 
 ```go
 if !slices.Contains(allowed, claims.ActingClient(ctx.User())) {
@@ -160,7 +168,15 @@ res, err := ac.DoWithToken(ctx, "svc:rolebyte", tok, http.MethodPost,
     "http://rolebyte:8081/api/v1/sign-in/memberships", nil, nil)
 ```
 
-Outbound calls run under a 15s overall timeout by default. For operations that
+Buffered outbound calls have a 15s timeout by default (a streamed call takes its limit from its
+context, below). For `GetJSON`, `PostJSON`, `GetJSONOnBehalf` and `PostJSONOnBehalf` it covers the whole
+call, the token and both attempts, and a caller's own earlier deadline still ends it sooner; a call that runs out
+of time returns an error matching `context.DeadlineExceeded`. `DoService` and its relatives give each request
+(the token, the call, a repeat of it) 15s of its own. An answer outside `2xx` from the target service is, on
+those four calls, a plain error naming the method,
+the address and the status, and not an `*authclient.Error`; a
+refusal at the token endpoint is one. A caller that needs the target's status or body uses `DoService` or
+one of its forms. For operations that
 legitimately outlast it — e.g. a long-term-archival document validation, where
 the upstream work alone can take tens of seconds — use the per-call variants
 `DoServiceWithTimeout` / `DoServiceOnBehalfWithTimeout`: the token acquisition
@@ -225,7 +241,9 @@ if errors.As(err, &refused) && refused.Status < 500 {
 ```
 
 `Error.Hop` says which call answered: `HopToken` the ask to the token endpoint,
-`HopResource` the call that carries the token on to the target service. One
+`HopResource` the call that carries the token on to the target service, as the `chart` and `placement`
+helpers report it (`GetJSON`, `PostJSON` and their
+on-behalf forms do not report it this way, as said above). One
 helper call makes both, so the call site alone cannot tell them apart. The error
 satisfies `error`, so existing handling is unaffected and reading the answer is
 opt-in; its message states the status only, and the body stays in its field

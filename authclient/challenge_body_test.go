@@ -282,7 +282,7 @@ func (s *bodyServer) relay(ctx *azugo.Context) {
 	token := s.relayToken
 	s.mu.Unlock()
 
-	if _, err := s.caller.doWithDPoP(ctx, bodyTestAudience, token, http.MethodGet, target, nil); err != nil {
+	if _, err := s.caller.doWithDPoP(ctx, ctx, bodyTestAudience, token, http.MethodGet, target, nil); err != nil {
 		ctx.StatusCode(http.StatusBadGateway)
 		ctx.Text(err.Error())
 

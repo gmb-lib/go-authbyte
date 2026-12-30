@@ -64,14 +64,7 @@ func Context(ctx context.Context) (context.Context, context.CancelFunc) {
 		return ctx, func() {}
 	}
 
-	if span := trace.SpanFromContext(ctx); span.SpanContext().IsValid() {
-		out = trace.ContextWithSpan(out, span)
-	}
-	// Copied when empty too, so baggage a wrapper removed does not come back
-	// from the request.
-	out = baggage.ContextWithBaggage(out, baggage.FromContext(ctx))
-	out = propagation.WithCorrelationID(out, propagation.CorrelationID(ctx))
-	out = propagation.WithAppInstanceID(out, propagation.AppInstanceID(ctx))
+	out = carry(out, ctx)
 
 	// Read now: a wrapper that sets no deadline of its own answers this from the
 	// request context.
@@ -121,6 +114,36 @@ func Context(ctx context.Context) (context.Context, context.CancelFunc) {
 		cancel(nil)
 		stopTimer()
 	}
+}
+
+// Detached answers a context for work that must not end with its caller, such as
+// a fetch several callers wait for: ctx's trace span, baggage, correlation id
+// and app instance id, and neither its deadline nor its cancellation. The caller
+// gives the work its own limit.
+//
+// A context with no request context behind it keeps all its values. Behind a
+// request's context only the four named are kept, copied now, because the
+// request's context is reused once it has been served; so Detached must be
+// called while it is.
+func Detached(ctx context.Context) context.Context {
+	if azugo.RequestContext(ctx) == nil && fasthttpContext(ctx) == nil {
+		return context.WithoutCancel(ctx)
+	}
+
+	return carry(context.Background(), ctx)
+}
+
+// carry copies onto out what of from travels with a call.
+func carry(out, from context.Context) context.Context {
+	if span := trace.SpanFromContext(from); span.SpanContext().IsValid() {
+		out = trace.ContextWithSpan(out, span)
+	}
+	// Copied when empty too, so baggage a wrapper removed does not come back
+	// from the request.
+	out = baggage.ContextWithBaggage(out, baggage.FromContext(from))
+	out = propagation.WithCorrelationID(out, propagation.CorrelationID(from))
+
+	return propagation.WithAppInstanceID(out, propagation.AppInstanceID(from))
 }
 
 // fasthttpContext answers the *fasthttp.RequestCtx ctx is, or the one the

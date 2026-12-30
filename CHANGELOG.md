@@ -4,6 +4,47 @@ Notable changes to this library, newest first. Versions are git tags; this file 
 for whoever bumps the dependency — what changed, and what it means for code that already
 uses it.
 
+## v0.58.0
+
+**`GetJSON`, `PostJSON` and their on-behalf forms now end after 15 seconds, a nonce challenge is no longer logged
+as a refused request, and one caller going away no longer costs the others the signing keys.** No signature
+changes. **Check one thing:** a call through those four that legitimately takes longer than 15 seconds now fails;
+make it with `DoServiceWithTimeout` or `DoServiceOnBehalfWithTimeout`.
+
+### Changed
+
+- **`GetJSON`, `PostJSON`, `GetJSONOnBehalf`, `PostJSONOnBehalf` have a time limit.** Before, a service that took
+  the call and never answered held it without end. The limit is 15 seconds over the whole call: the token, the
+  request and the one repeated after a nonce challenge, and reading the answer. A deadline of your context that is
+  sooner still wins. A call that runs out of time returns an error matching `context.DeadlineExceeded`.
+- **Through those four calls, a host that does not answer the connection attempt is now waited for longer:** a
+  host that is down, or one whose packets are dropped, holds the caller for the whole 15 seconds, or until your
+  context's earlier deadline, where before the call gave up after about 3 seconds. A refused connection still
+  fails at once. A client that was given its own dialer dials as that dialer does.
+- **A token request is repeated after a nonce challenge given as a `400`** with the error `use_dpop_nonce`, as
+  well as after a `401`, in `authclient` and `asclient` [RFC 9449 §8]. Take this version before an authorization
+  server starts answering that way.
+- **`jwks.Client.Key` shares one fetch among its callers**, with a limit of 10 seconds of its own, also when
+  `WithHTTPClient` gave a client without one. A caller that is cancelled or out of time returns at once, with an
+  error matching `jwks.ErrKeySetUnavailable` and its context's error, and the fetch goes on. A key that is already
+  cached is answered while a fetch runs.
+
+### Fixed
+
+- The inbound gate puts `DPoP-Nonce` and `WWW-Authenticate` on a nonce challenge before the error is rendered, so
+  a renderer can tell it from a refusal. With go-platform-kit `v1.17.0` or later the challenge is then logged at
+  debug instead of as the warning `request error`; with an earlier one nothing changes in the log. The two headers
+  are set again after rendering, so an error handler that builds the answer anew does not lose them.
+- A `2xx` answer to `GetJSON`, `PostJSON` or their on-behalf forms whose body cannot be decoded (a
+  `Content-Encoding` that is not supported, or a broken compressed body) is now an error. Before, the call
+  succeeded and filled nothing in. An empty body is accepted as before.
+- `asclient` reads at most 8 MiB of an answer and returns an error for a longer one. Before, it read any length.
+- A key fetch that one caller cancelled no longer makes other callers answer "the key set could not be refreshed"
+  for the next 30 seconds.
+- Documentation: `claims.ActingClient` on a token without an `act` chain answers the client the token was issued
+  to, so for a person's own token the app they signed in with, not an empty string. The behaviour is unchanged.
+  Check a list of allowed clients against it.
+
 ## v0.57.0
 
 **A service can name itself in the reader's language.** Additive: a service that sets no labels sends the same

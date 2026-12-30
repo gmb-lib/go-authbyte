@@ -24,6 +24,9 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
+// defaultCallTimeout is the ceiling of a call that takes none of its own.
+const defaultCallTimeout = 15 * time.Second
+
 // Client is the in-process auth-client. One instance per service holds the
 // cached JWKS, the jti replay store, the server-nonce issuer, this service's
 // own ephemeral DPoP key, and a per-audience cache of acquired service tokens.
@@ -46,6 +49,10 @@ type Client struct {
 	// used by the *WithTimeout call variants and the streamed calls, where the
 	// per-call context deadline is the only ceiling. Never used without a deadline.
 	httpcNoTimeout *http.Client
+	// callTimeout is the ceiling over one whole GetJSON or PostJSON call, in
+	// either form: the token and both attempts. They go through the framework's
+	// client, which has no limit of its own.
+	callTimeout time.Duration
 
 	mu     sync.Mutex
 	tokens map[string]*cachedToken
@@ -122,10 +129,11 @@ func New(cfg *Configuration, opts ...Options) (*Client, error) {
 		jkt:      jkt,
 		tokenURL: strings.TrimSuffix(cfg.IssuerURL, "/") + "/token",
 		// otel-instrumented transport so outbound S2S calls (service-token mint,
-		// DoService background DPoP requests, PostJSON) appear as client spans and
+		// DoService background DPoP requests) appear as client spans and
 		// propagate trace context to the callee. No-op when tracing is inert.
-		httpc:          &http.Client{Timeout: 15 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport), CheckRedirect: answerRedirects},
+		httpc:          &http.Client{Timeout: defaultCallTimeout, Transport: otelhttp.NewTransport(http.DefaultTransport), CheckRedirect: answerRedirects},
 		httpcNoTimeout: &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport), CheckRedirect: answerRedirects},
+		callTimeout:    defaultCallTimeout,
 		tokens:         make(map[string]*cachedToken),
 		nonces:         make(map[string]string),
 	}, nil
